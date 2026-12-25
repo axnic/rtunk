@@ -359,7 +359,7 @@ func fetchDownload(root string, ref Ref, dl config.Download, version, installDir
 
 // claimInstall takes installDir's cross-process install lock (see acquireInstallLock) for ref. A
 // nil release means ref already got its terminal event and the caller must return err as is:
-// Failed (err set) when another process holds the lock, or Cached (err nil) when another process
+// Failed (err set) when the lock could not be taken (it waits for a live holder first), or Cached (err nil) when another process
 // finished installing it between the caller's own isInstalled check and this claim. Otherwise the
 // caller installs, then calls release.
 func claimInstall(ref Ref, installDir, repoRoot string, isInstalled func() bool, events chan<- Event) (release func(), err error) {
