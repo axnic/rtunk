@@ -94,9 +94,9 @@ var runtimeLocks sync.Map // installDir -> *sync.Mutex
 func Pending(cfg config.Config, root string, refs ...Ref) []Ref {
 	var out []Ref
 	seen := map[Ref]bool{}
-	add := func(category, id, version, dir string) {
+	add := func(category, id, version string, shims []string) {
 		r := Ref{Category: category, ID: id, Version: version}
-		if !seen[r] && !dirNonEmpty(dir) {
+		if !seen[r] && !installed(root, category, id, version, shims) {
 			seen[r] = true
 			out = append(out, r)
 		}
@@ -109,21 +109,21 @@ func Pending(cfg config.Config, root string, refs ...Ref) []Ref {
 				continue
 			}
 			version := cmp.Or(ref.Version, ResolveVersion(cfg.Lint.Enabled, ref.ID, tool.KnownGoodVersion))
-			if dirNonEmpty(InstallDir(root, "tools", ref.ID, version)) {
+			if installed(root, "tools", ref.ID, version, tool.Shims) {
 				continue
 			}
 			if rt, ok := cfg.Runtimes.Definitions[tool.Runtime]; ok && tool.Download == "" && rt.SystemVersion == "" {
 				rv := ResolveVersion(cfg.Runtimes.Enabled, tool.Runtime, rt.KnownGoodVersion)
-				add("runtimes", tool.Runtime, rv, InstallDir(root, "runtimes", tool.Runtime, rv))
+				add("runtimes", tool.Runtime, rv, rt.Shims)
 			}
-			add("tools", ref.ID, version, InstallDir(root, "tools", ref.ID, version))
+			add("tools", ref.ID, version, tool.Shims)
 		case "runtimes":
 			rt, ok := cfg.Runtimes.Definitions[ref.ID]
 			if !ok || rt.SystemVersion != "" {
 				continue
 			}
 			version := cmp.Or(ref.Version, ResolveVersion(cfg.Runtimes.Enabled, ref.ID, rt.KnownGoodVersion))
-			add("runtimes", ref.ID, version, InstallDir(root, "runtimes", ref.ID, version))
+			add("runtimes", ref.ID, version, rt.Shims)
 		}
 	}
 	return out
@@ -184,12 +184,13 @@ func fetchRuntimeRef(cfg config.Config, root, repoRoot string, ref Ref, events c
 	}
 
 	installDir := InstallDir(root, "runtimes", ref.ID, version)
+	isInstalled := func() bool { return installed(root, "runtimes", ref.ID, version, rt.Shims) }
 	// Several tools fetched in parallel can need the same runtime: the first installs it, the
 	// others wait here and then find it Cached.
 	mu, _ := runtimeLocks.LoadOrStore(installDir, &sync.Mutex{})
 	mu.(*sync.Mutex).Lock()
 	defer mu.(*sync.Mutex).Unlock()
-	if dirNonEmpty(installDir) {
+	if isInstalled() {
 		events <- Event{Ref: ref, Phase: Cached}
 		return nil
 	}
@@ -200,7 +201,7 @@ func fetchRuntimeRef(cfg config.Config, root, repoRoot string, ref Ref, events c
 		events <- Event{Ref: ref, Phase: Failed, Err: err}
 		return err
 	}
-	release, err := claimInstall(ref, installDir, repoRoot, events)
+	release, err := claimInstall(ref, installDir, repoRoot, isInstalled, events)
 	if release == nil {
 		return err
 	}
@@ -208,16 +209,9 @@ func fetchRuntimeRef(cfg config.Config, root, repoRoot string, ref Ref, events c
 	if err := fetchDownload(root, ref, dl, version, installDir, events); err != nil {
 		return err // fetchDownload already emitted the Failed event
 	}
-	for _, name := range rt.Shims {
-		target, err := FindShimTarget(installDir, name)
-		if err != nil {
-			events <- Event{Ref: ref, Phase: Failed, Err: err}
-			return err
-		}
-		if err := WriteShim(ShimPath(root, "runtimes", ref.ID, version, name), target); err != nil {
-			events <- Event{Ref: ref, Phase: Failed, Err: err}
-			return err
-		}
+	if err := writeShims(root, "runtimes", ref.ID, version, rt.Shims, nil); err != nil {
+		events <- Event{Ref: ref, Phase: Failed, Err: err}
+		return err
 	}
 	events <- Event{Ref: ref, Phase: Done}
 	return nil
@@ -238,7 +232,8 @@ func fetchToolRef(cfg config.Config, root, repoRoot string, ref Ref, events chan
 		version = ResolveVersion(cfg.Lint.Enabled, ref.ID, tool.KnownGoodVersion)
 	}
 	installDir := InstallDir(root, "tools", ref.ID, version)
-	if dirNonEmpty(installDir) {
+	isInstalled := func() bool { return installed(root, "tools", ref.ID, version, tool.Shims) }
+	if isInstalled() {
 		events <- Event{Ref: ref, Phase: Cached}
 		return
 	}
@@ -249,7 +244,7 @@ func fetchToolRef(cfg config.Config, root, repoRoot string, ref Ref, events chan
 			events <- Event{Ref: ref, Phase: Failed, Err: fmt.Errorf("download: tool %q: no download recipe %q", ref.ID, tool.Download)}
 			return
 		}
-		release, _ := claimInstall(ref, installDir, repoRoot, events)
+		release, _ := claimInstall(ref, installDir, repoRoot, isInstalled, events)
 		if release == nil {
 			return
 		}
@@ -257,16 +252,9 @@ func fetchToolRef(cfg config.Config, root, repoRoot string, ref Ref, events chan
 		if err := fetchDownload(root, ref, dl, version, installDir, events); err != nil {
 			return
 		}
-		for _, name := range tool.Shims {
-			target, err := FindShimTarget(installDir, name)
-			if err != nil {
-				events <- Event{Ref: ref, Phase: Failed, Err: err}
-				return
-			}
-			if err := WriteShim(ShimPath(root, "tools", ref.ID, version, name), target); err != nil {
-				events <- Event{Ref: ref, Phase: Failed, Err: err}
-				return
-			}
+		if err := writeShims(root, "tools", ref.ID, version, tool.Shims, nil); err != nil {
+			events <- Event{Ref: ref, Phase: Failed, Err: err}
+			return
 		}
 		events <- Event{Ref: ref, Phase: Done}
 		return
@@ -280,14 +268,14 @@ func fetchToolRef(cfg config.Config, root, repoRoot string, ref Ref, events chan
 	}
 	runtimeVersion := ResolveVersion(cfg.Runtimes.Enabled, tool.Runtime, rt.KnownGoodVersion)
 	runtimeInstallDir := InstallDir(root, "runtimes", tool.Runtime, runtimeVersion)
-	if !dirNonEmpty(runtimeInstallDir) {
+	if !installed(root, "runtimes", tool.Runtime, runtimeVersion, rt.Shims) {
 		if err := fetchRuntimeRef(cfg, root, repoRoot, Ref{Category: "runtimes", ID: tool.Runtime, Version: runtimeVersion}, events); err != nil {
 			events <- Event{Ref: ref, Phase: Failed, Err: fmt.Errorf("download: tool %q: runtime %q: %w", ref.ID, tool.Runtime, err)}
 			return
 		}
 	}
 
-	release, _ := claimInstall(ref, installDir, repoRoot, events)
+	release, _ := claimInstall(ref, installDir, repoRoot, isInstalled, events)
 	if release == nil {
 		return
 	}
@@ -316,16 +304,9 @@ func fetchToolRef(cfg config.Config, root, repoRoot string, ref Ref, events chan
 		return
 	}
 	env = append(env, extraEnv...)
-	for _, name := range tool.Shims {
-		target, err := FindShimTarget(installDir, name)
-		if err != nil {
-			events <- Event{Ref: ref, Phase: Failed, Err: err}
-			return
-		}
-		if err := WriteEnvShim(ShimPath(root, "tools", ref.ID, version, name), target, env); err != nil {
-			events <- Event{Ref: ref, Phase: Failed, Err: err}
-			return
-		}
+	if err := writeShims(root, "tools", ref.ID, version, tool.Shims, env); err != nil {
+		events <- Event{Ref: ref, Phase: Failed, Err: err}
+		return
 	}
 	events <- Event{Ref: ref, Phase: Done}
 }
@@ -372,29 +353,78 @@ func fetchDownload(root string, ref Ref, dl config.Download, version, installDir
 // claimInstall takes installDir's cross-process install lock (see acquireInstallLock) for ref. A
 // nil release means ref already got its terminal event and the caller must return err as is:
 // Failed (err set) when another process holds the lock, or Cached (err nil) when another process
-// finished installing it between the caller's own dirNonEmpty check and this claim. Otherwise the
+// finished installing it between the caller's own isInstalled check and this claim. Otherwise the
 // caller installs, then calls release.
-func claimInstall(ref Ref, installDir, repoRoot string, events chan<- Event) (release func(), err error) {
+func claimInstall(ref Ref, installDir, repoRoot string, isInstalled func() bool, events chan<- Event) (release func(), err error) {
 	release, err = acquireInstallLock(installDir, repoRoot)
 	if err != nil {
 		events <- Event{Ref: ref, Phase: Failed, Err: err}
 		return nil, err
 	}
-	if dirNonEmpty(installDir) {
+	if isInstalled() {
 		release()
 		events <- Event{Ref: ref, Phase: Cached}
 		return nil, nil
 	}
+	// An earlier run died, or failed, between extracting and writing the shims: start over.
+	if err := os.RemoveAll(installDir); err != nil {
+		release()
+		events <- Event{Ref: ref, Phase: Failed, Err: err}
+		return nil, err
+	}
 	return release, nil
 }
 
-// dirNonEmpty reports whether path already exists as a directory -- how fetchOne skips straight
-// to Cached instead of re-fetching an already-installed version. Existence, not contents, is the
-// signal: InstallDir's own directory is only ever created by a completed InstallDownload/
-// InstallPackage call (or, in tests, to simulate one), never left dangling empty.
-func dirNonEmpty(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.IsDir()
+// installed reports whether an item is fully installed: its directory exists (it only appears once
+// extraction or the package install completed) and so does the shim of every declared executable
+// it contains. As in writeShims, one the archive does not ship does not count against it, except
+// the item's own command.
+func installed(root, category, id, version string, shims []string) bool {
+	installDir := InstallDir(root, category, id, version)
+	if info, err := os.Stat(installDir); err != nil || !info.IsDir() {
+		return false
+	}
+	found := 0
+	for _, name := range shims {
+		if _, err := os.Stat(ShimPath(root, category, id, version, name)); err == nil {
+			found++
+			continue
+		}
+		if _, err := FindShimTarget(installDir, name); err == nil || name == id {
+			return false
+		}
+	}
+	return found > 0 || len(shims) == 0
+}
+
+// writeShims writes the shims of a just-installed item. Upstream drops executables between
+// versions while a plugin's shims: list stays the same for all of them (java's jaotc, rust's rls),
+// so a missing one is left out; it is an error only for the item's own command, or when none of the
+// list is there.
+func writeShims(root, category, id, version string, shims, env []string) error {
+	installDir := InstallDir(root, category, id, version)
+	targets := map[string]string{}
+	var missing error
+	for _, name := range shims {
+		target, err := FindShimTarget(installDir, name)
+		if err != nil {
+			if name == id {
+				return err
+			}
+			missing = err
+			continue
+		}
+		targets[name] = target
+	}
+	if len(targets) == 0 {
+		return missing
+	}
+	for name, target := range targets {
+		if err := WriteEnvShim(ShimPath(root, category, id, version, name), target, env); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // fetchLintRef expands a "lint" ref into its underlying tool(s) (Linter.Tools) -- a linter has no
@@ -470,7 +500,7 @@ func fetchActionPackagesRef(cfg config.Config, root, repoRoot string, ref Ref, e
 	}
 	runtimeVersion := ResolveVersion(cfg.Runtimes.Enabled, action.Runtime, rt.KnownGoodVersion)
 	runtimeInstallDir := InstallDir(root, "runtimes", action.Runtime, runtimeVersion)
-	if !dirNonEmpty(runtimeInstallDir) {
+	if !installed(root, "runtimes", action.Runtime, runtimeVersion, rt.Shims) {
 		if err := fetchRuntimeRef(cfg, root, repoRoot, Ref{Category: "runtimes", ID: action.Runtime, Version: runtimeVersion}, events); err != nil {
 			// fetchRuntimeRef already emitted its own Failed event on this channel; sending a
 			// second one here would block forever once the caller stops draining after the first.
@@ -484,12 +514,13 @@ func fetchActionPackagesRef(cfg config.Config, root, repoRoot string, ref Ref, e
 		return
 	}
 	installDir := InstallDir(root, "action-packages", hash, "manifest")
-	if dirNonEmpty(installDir) {
+	isInstalled := func() bool { return installed(root, "action-packages", hash, "manifest", nil) }
+	if isInstalled() {
 		events <- Event{Ref: ref, Phase: Cached}
 		return
 	}
 
-	release, _ := claimInstall(ref, installDir, repoRoot, events)
+	release, _ := claimInstall(ref, installDir, repoRoot, isInstalled, events)
 	if release == nil {
 		return
 	}

@@ -59,7 +59,7 @@ func copyLimited(dst io.Writer, src io.Reader, limit int64) error {
 // os.Rename below stays on one filesystem), published into destDir only via install.Finalize once
 // everything has succeeded (see Fix 3). Without this, destDir existed for the entire
 // download/extract window -- and permanently after any failure -- because it used to be created
-// as this function's very first action; dirNonEmpty(destDir) (fetchRuntimeRef/fetchToolRef's own
+// as this function's very first action; installed (fetchRuntimeRef/fetchToolRef's own
 // "already cached" check) would then wrongly report a failed or interrupted install as Cached
 // forever, with no error and no way to detect it short of `rtunk cache clean`.
 func InstallDownload(blobPath, url, destDir string, entry config.DownloadEntry, singleFileName string) error {

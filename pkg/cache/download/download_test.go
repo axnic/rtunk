@@ -558,7 +558,7 @@ func TestDownload_ToolRuntimePackage_RuntimeFetchFailure(t *testing.T) {
 }
 
 // TestDownload_Runtime_FailedInstallNotPoisoned pins down Fix 3: a failed/interrupted install
-// must not leave installDir behind looking "done" -- dirNonEmpty(installDir) is the only signal
+// must not leave installDir behind looking "done" -- installDir is the main signal
 // fetchRuntimeRef has for "already cached", and the pre-fix InstallDownload created that directory
 // as its very first action, before ever touching the blob. So a first attempt that fails partway
 // (here: a corrupt archive) must not make a second attempt for the same ref report Cached; it must
@@ -610,6 +610,61 @@ func TestDownload_Runtime_FailedInstallNotPoisoned(t *testing.T) {
 	}
 	assert.NotContains(t, phases, download.Cached, "a failed install must not poison the cache as Cached")
 	assert.Contains(t, phases, download.Done, "the retry must actually (re)install")
+}
+
+// A plugin's shims: list covers every version of a runtime, so upstream may not ship them all
+// (java 13 has no jaotc, rust 1.82 no rust-demangler): only the missing ones are left out.
+func TestDownload_Runtime_MissingShim(t *testing.T) {
+	archive := tarGzBytes(t, "jdk", "javac", "#!/bin/sh\n")
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write(archive)
+	}))
+	defer srv.Close()
+
+	ref := download.Ref{Category: "runtimes", ID: "java"}
+	fetch := func(cacheDir string, shims ...string) (last download.Event) {
+		cfg := config.Config{
+			Downloads: map[string]config.Download{"jdk": {Downloads: []config.DownloadEntry{{URL: srv.URL + "/jdk.tar.gz", StripComponents: 1}}}},
+			Runtimes: config.CategoryConfig[config.Runtime]{Definitions: map[string]config.Runtime{
+				"java": {Type: "java", Download: "jdk", KnownGoodVersion: "13", Shims: shims},
+			}},
+		}
+		events, err := download.Download(cfg, cacheDir, "/repo", ref)
+		require.NoError(t, err)
+		for ev := range events {
+			last = ev
+		}
+		return last
+	}
+
+	t.Run("an optional one is left out", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		require.Equal(t, download.Done, fetch(cacheDir, "jaotc", "javac").Phase)
+		root, err := download.Root(cacheDir)
+		require.NoError(t, err)
+		assert.FileExists(t, download.ShimPath(root, "runtimes", "java", "13", "javac"))
+		assert.NoFileExists(t, download.ShimPath(root, "runtimes", "java", "13", "jaotc"))
+		assert.Equal(t, download.Cached, fetch(cacheDir, "jaotc", "javac").Phase)
+
+		// What an interrupted run leaves: extracted, but without its shims.
+		require.NoError(t, os.Remove(download.ShimPath(root, "runtimes", "java", "13", "javac")))
+		before := hits.Load()
+		assert.Equal(t, download.Done, fetch(cacheDir, "jaotc", "javac").Phase)
+		assert.Equal(t, before+1, hits.Load())
+	})
+
+	for name, shims := range map[string][]string{"its own command": {"java", "javac"}, "every one": {"jaotc", "rmic"}} {
+		t.Run(name+" missing fails, every time", func(t *testing.T) {
+			cacheDir := t.TempDir()
+			for range 2 {
+				ev := fetch(cacheDir, shims...)
+				require.Equal(t, download.Failed, ev.Phase)
+				assert.ErrorContains(t, ev.Err, "no executable found")
+			}
+		})
+	}
 }
 
 // TestDownload_Runtime_WithArgsDerivedSemver pins down a real production bug: real taplo's own
