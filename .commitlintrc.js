@@ -152,10 +152,7 @@ module.exports = {
           if (!footer || /\(#\d+\)$/.test(header)) return [true];
           const lines = raw.split(/\r?\n/);
           const at = lines.indexOf(footer.split(/\r?\n/)[0]);
-          return [
-            at <= 0 || lines[at - 1] === "",
-            "footer must have leading blank line",
-          ];
+          return [at <= 0 || lines[at - 1] === "", "footer must have leading blank line"];
         },
       },
     },

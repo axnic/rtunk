@@ -191,8 +191,8 @@ and stay dropped: `linters`/`actions` listing and `plugins print` cover the need
 - **`rtunk download [<category> [<id>[@version]...]]`**: download ahead of time what `check`, `fmt`
   and `run` otherwise fetch lazily. No argument downloads every enabled tool and runtime.
   `<category>` is `runtime`, `tools` or `lint` (a linter id, expanded to its tools) and requires at
-  least one id. Skips installed items, prints `Downloaded N item(s).` or `Everything is already
-  downloaded.`, and shows the live install view on a terminal. Same command as `rtunk toolbox download`. Printed by `linters enable` as a hint.
+  least one id. Skips installed items, prints `Downloaded N item(s).` or
+  `Everything is already downloaded.`, and shows the live install view on a terminal. Same command as `rtunk toolbox download`. Printed by `linters enable` as a hint.
 
 ## Internal commands (advanced, hidden)
 
