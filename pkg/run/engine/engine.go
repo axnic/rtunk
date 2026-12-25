@@ -1205,19 +1205,20 @@ func requiredRefs(linter config.Linter, include func(config.Command) bool) []dow
 // each failed item's error keyed by "category/id"; those linters then fail in resolveShimDirs
 // without a second attempt.
 func prefetch(cfg config.Config, root, cacheDir, repoRoot string, refs []download.Ref, emit func(Event)) map[string]error {
-	// Same "is it there" test as resolveShimDirs/resolveRuntimeShimDir: a shim on disk wins.
+	// Same "is it there" test as resolveShimDirs/resolveRuntimeShimDir: a shim on disk wins. A
+	// runtime needs all of its shims here; Pending then tells an incomplete install from one whose
+	// upstream archive just does not ship them all.
 	var missing []download.Ref
 	for _, r := range refs {
-		var shim string
-		switch tool, rt := cfg.Tools[r.ID], cfg.Runtimes.Definitions[r.ID]; r.Category {
-		case "tools":
-			shim = download.ShimPath(root, "tools", r.ID, cmp.Or(r.Version, download.ResolveVersion(cfg.Lint.Enabled, r.ID, tool.KnownGoodVersion)), r.ID)
-		case "runtimes":
-			if len(rt.Shims) > 0 {
-				shim = download.ShimPath(root, "runtimes", r.ID, cmp.Or(r.Version, download.ResolveVersion(cfg.Runtimes.Enabled, r.ID, rt.KnownGoodVersion)), rt.Shims[0])
-			}
+		names, version := []string{r.ID}, cmp.Or(r.Version, download.ResolveVersion(cfg.Lint.Enabled, r.ID, cfg.Tools[r.ID].KnownGoodVersion))
+		if r.Category == "runtimes" {
+			rt := cfg.Runtimes.Definitions[r.ID]
+			names, version = rt.Shims, cmp.Or(r.Version, download.ResolveVersion(cfg.Runtimes.Enabled, r.ID, rt.KnownGoodVersion))
 		}
-		if _, err := os.Stat(shim); shim == "" || err != nil {
+		if len(names) == 0 || slices.ContainsFunc(names, func(name string) bool {
+			_, err := os.Stat(download.ShimPath(root, r.Category, r.ID, version, name))
+			return err != nil
+		}) {
 			missing = append(missing, r)
 		}
 	}

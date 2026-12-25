@@ -17,7 +17,7 @@ import (
 // npm installs into a scratch temp directory (a sibling of pkgInstallDir, so the final os.Rename
 // stays on one filesystem) and is only published to pkgInstallDir via install.Finalize once it has
 // actually succeeded (see Fix 3) -- otherwise a failed/killed `npm install` left pkgInstallDir
-// existing (MkdirAll used to be this function's first action), and dirNonEmpty(pkgInstallDir)
+// existing (MkdirAll used to be this function's first action), and download's installed check
 // would wrongly treat that as a completed, cached install forever.
 func installNodePackage(runtimeInstallDir, pkgInstallDir, pkg, version string, extra []string) error {
 	npm := filepath.Join(runtimeInstallDir, "bin", "npm")
