@@ -29,6 +29,23 @@ func Output(dir string, args ...string) ([]string, error) {
 	return strings.Split(s, "\n"), nil
 }
 
+// listFiles runs a git listing command, which must include -z, and returns the names it prints as
+// absolute paths. Without -z git quotes and escapes any name holding a quote, a newline or a
+// non-ASCII character.
+func listFiles(dir string, args ...string) ([]string, error) {
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+	if err != nil {
+		return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
+	var files []string
+	for name := range strings.SplitSeq(string(out), "\x00") {
+		if name != "" {
+			files = append(files, filepath.Join(dir, name))
+		}
+	}
+	return files, nil
+}
+
 // IsRepo reports whether dir is inside a git working tree.
 func IsRepo(dir string) bool {
 	_, err := Output(dir, "rev-parse", "--is-inside-work-tree")
@@ -51,26 +68,14 @@ func RepoRoot(dir string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-func absAll(dir string, rel []string) []string {
-	out := make([]string, len(rel))
-	for i, r := range rel {
-		out[i] = filepath.Join(dir, r)
-	}
-	return out
-}
-
 // Files lists every file git knows about under paths (dir itself if paths is empty): tracked or
 // untracked-but-not-ignored (`git ls-files -co --exclude-standard`). Absolute paths.
 func Files(dir string, paths ...string) ([]string, error) {
-	args := []string{"ls-files", "-co", "--exclude-standard"}
+	args := []string{"ls-files", "-z", "-co", "--exclude-standard"}
 	if len(paths) > 0 {
 		args = append(append(args, "--"), paths...)
 	}
-	out, err := Output(dir, args...)
-	if err != nil {
-		return nil, err
-	}
-	return absAll(dir, out), nil
+	return listFiles(dir, args...)
 }
 
 // ChangedFiles lists the files changed (added/modified/renamed, never deleted) between from and
@@ -96,27 +101,23 @@ func ChangedFiles(dir, from string) (changed, untracked []string, err error) {
 		diffBase = emptyTree
 	}
 
-	changedRel, err := Output(dir, "diff", "--relative", "--name-only", "--diff-filter=d", diffBase)
+	changed, err = listFiles(dir, "diff", "-z", "--relative", "--name-only", "--diff-filter=d", diffBase)
 	if err != nil {
 		return nil, nil, err
 	}
-	untrackedRel, err := Output(dir, "ls-files", "-o", "--exclude-standard")
+	untracked, err = listFiles(dir, "ls-files", "-z", "-o", "--exclude-standard")
 	if err != nil {
 		return nil, nil, err
 	}
-	return absAll(dir, changedRel), absAll(dir, untrackedRel), nil
+	return changed, untracked, nil
 }
 
 // DiffNames lists the files with a diff, as absolute paths: unstaged (cached=false) or staged
 // (cached=true).
 func DiffNames(dir string, cached bool) ([]string, error) {
-	args := []string{"diff", "--relative", "--name-only"}
+	args := []string{"diff", "-z", "--relative", "--name-only"}
 	if cached {
 		args = append(args, "--cached")
 	}
-	out, err := Output(dir, args...)
-	if err != nil {
-		return nil, err
-	}
-	return absAll(dir, out), nil
+	return listFiles(dir, args...)
 }

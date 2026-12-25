@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -124,4 +125,37 @@ func TestDiffNames(t *testing.T) {
 	unstaged, err := DiffNames(dir, false)
 	require.NoError(t, err)
 	assert.Equal(t, []string{filepath.Join(dir, "b.txt")}, unstaged)
+}
+
+// TestListings_OddFileNames: git quotes and escapes such names unless asked for NUL-separated
+// output, and a quoted name is a path that does not exist.
+func TestListings_OddFileNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("these names are not valid on Windows")
+	}
+	names := []string{"q\"q.txt", "new\nline.txt", "tab\tx.txt", `back\slash.txt`, "é.txt", " space.txt "}
+	dir := newRepo(t)
+	want := make([]string, len(names))
+	for i, n := range names {
+		write(t, dir, n, "x")
+		want[i] = filepath.Join(dir, n)
+	}
+
+	_, untracked, err := ChangedFiles(dir, "")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, want, untracked)
+
+	run(t, dir, "add", ".")
+	changed, untracked, err := ChangedFiles(dir, "")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, want, changed)
+	assert.Empty(t, untracked)
+
+	staged, err := DiffNames(dir, true)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, want, staged)
+
+	all, err := Files(dir)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, append(want, filepath.Join(dir, "a.txt"), filepath.Join(dir, "b.txt")), all)
 }
