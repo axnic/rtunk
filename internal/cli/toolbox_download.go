@@ -54,6 +54,7 @@ func (c *downloadCmd) Run(cli *CLI, stdout io.Writer, stderr Stderr) error {
 		utf8 := render.IsUTF8Locale(os.Getenv("LC_ALL"), os.Getenv("LC_CTYPE"), os.Getenv("LANG"))
 		progress = render.NewLive(progress, render.LiveOptions{
 			Out: stderr, Size: func() (int, int) { return render.TermSize(f) }, ASCII: !utf8,
+			Color: render.UseColor(true, os.Getenv("NO_COLOR")),
 		})
 	} else {
 		progress = installLines{stderr}

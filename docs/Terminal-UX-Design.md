@@ -35,7 +35,7 @@ unchanged. It is erased before the stdout report is written, so the report is by
 non-live one. Final mockup:
 
 ```text
-Checking  39% ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀ 12/31 · 3.2s
+Checking   ------------------------------ 12/31 · 3.2s
   markdownlint   ⣿⣿⣷⠀⠀ 7/47
     ⠋ docs/architecture/cache.md
     ⠙ pkg/trunk/config/ARCHITECTURE.md
@@ -49,17 +49,18 @@ Checking  39% ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
 
 Rules:
 
-- **Header.** Verb `Checking` or `Formatting` depending on the command (`Installing` while tool downloads are pending), percentage, braille bar
-  spanning the full terminal width minus fixed prefix/suffix, `done/total`, elapsed time. No worker
-  count. The bar is recomputed every frame, and the terminal size is read every 100 ms tick, so a
-  resize is picked up without a SIGWINCH handler; below 40 columns the bar disappears and the
-  counter stays. Elapsed is `%.1fs` under a minute, `1m04s` after.
+- **Header.** Verb `Checking` or `Formatting` depending on the command (`Installing` while tool
+  downloads are pending), uv-style bar, `done/total`, elapsed time. No worker count. The bar is 30
+  columns of `-`, green up to the progress and dim after (without color, the rest is blank),
+  narrower when the terminal is. The terminal size is read every 100 ms tick, so a resize is picked
+  up without a SIGWINCH handler; below 40 columns the bar disappears and the counter stays. Elapsed
+  is `%.1fs` under a minute, `1m04s` after.
 - **Total.** Units of work known once a linter is planned: one per file for per-file linters, one
   per batch invocation, plus the installs (so the bar does not sit at 0 during downloads). The
   total is fixed up front (the planned installs are announced before the first
   starts); a failed linter's unfinished jobs are credited so the bar still reaches 100%.
 - **Braille.** 8 glyph states per cell (the blank braille `U+2800`, then `⣀ ⣄ ⣤ ⣦ ⣶ ⣷ ⣿`; an empty cell is
-  truly empty) = 7 sub-steps per character (100 columns = 700 steps; the 5-character mini-bar = 35
+  truly empty) = 7 sub-steps per character (the 5-character mini-bar = 35
   steps). ASCII
   fallback (`[=== ]`, `|/-\`, `v` for the install glyph, `...` for `…`, `-` for `·`, one step per
   cell) with `--ascii`, and automatically when the locale is not UTF-8: the first non-empty of
@@ -72,8 +73,8 @@ Rules:
 - **Install rows.** The `↓` glyph occupies the indentation slot (no padding before it) so linter
   names stay aligned with those of running linters; dedicated Sand spinner; byte progress
   `4.1/12 MB` when Content-Length is known, spinner alone otherwise. The row is removed when the
-  install ends (the linter row appears with its first running file). No color in the live area
-  yet: the glyph carries the information. Known gaps: no "waiting for runtime node" state (the
+  install ends (the linter row appears with its first running file). The header bar is the only color in
+  the live area: elsewhere the glyph carries the information. Known gaps: no "waiting for runtime node" state (the
   download layer does not expose its runtime-before-tool ordering), and the different color for
   install rows is deferred.
 - **Height.** `--live-height <n>` and env var `RTUNK_LIVE_HEIGHT`; default is half the terminal
