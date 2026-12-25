@@ -149,6 +149,7 @@ type installRow struct {
 // liveState is everything the live area draws, mutated by apply and read by frame.
 type liveState struct {
 	kind        Kind
+	color       bool
 	start       time.Time
 	total, done int
 	instLeft    int // installs planned and not yet done: the header says "Installing" meanwhile
@@ -317,7 +318,7 @@ func (s *liveState) frame(width, height int, now time.Time, ascii bool) []string
 		}
 		break
 	}
-	for i := range out {
+	for i := 1; i < len(out); i++ { // the header fits already, and carries escape codes
 		out[i] = truncate(out[i], limit)
 	}
 	return out
@@ -344,8 +345,25 @@ func batchLine(inflight []string) string {
 	return fmt.Sprintf("%s (+%d)", strings.Join(files[:2], ", "), len(files)-2)
 }
 
-// header is "<verb> <pct>% <bar> <done>/<total> · <elapsed>"; the bar takes the free columns and
-// is dropped below 40 columns.
+// headerCells is the main bar's width, uv's own.
+const headerCells = 30
+
+// uvBar is uv's download bar: dashes, green up to done/total and dim after. Without color the rest
+// is left blank, so progress still shows.
+func uvBar(done, total, cells int, color bool) string {
+	filled := 0
+	if total > 0 {
+		filled = min(done*cells/total, cells)
+	}
+	rest := strings.Repeat("-", cells-filled)
+	if !color {
+		rest = strings.Repeat(" ", cells-filled)
+	}
+	return paint(color, sgrGreen, strings.Repeat("-", filled)) + paint(color, sgrDim, rest)
+}
+
+// header is "<verb> <bar> <done>/<total> · <elapsed>", at most limit columns; the bar is dropped
+// below 40 columns.
 func (s *liveState) header(limit int, now time.Time, ascii bool) string {
 	verb := "Checking"
 	if s.kind != Check {
@@ -354,25 +372,17 @@ func (s *liveState) header(limit int, now time.Time, ascii bool) string {
 	if s.instLeft > 0 {
 		verb = "Installing"
 	}
-	pct := 0
-	if s.total > 0 {
-		pct = min((100*s.done+s.total/2)/s.total, 100)
-	}
 	sep := "·"
 	if ascii {
 		sep = "-"
 	}
-	prefix := fmt.Sprintf("%-10s%3d%%", verb, pct)
+	prefix := fmt.Sprintf("%-10s", verb)
 	suffix := fmt.Sprintf("%d/%d %s %s", s.done, s.total, sep, formatElapsed(now.Sub(s.start)))
-	cells := limit - utf8.RuneCountInString(prefix) - 1 - 1 - utf8.RuneCountInString(suffix)
+	cells := min(headerCells, limit-utf8.RuneCountInString(prefix)-1-1-utf8.RuneCountInString(suffix))
 	if limit+1 < 40 || cells < 1 {
-		return prefix + " " + suffix
+		return truncate(prefix+" "+suffix, limit)
 	}
-	bar := brailleBar(s.done, s.total, cells)
-	if ascii {
-		bar = asciiBar(s.done, s.total, cells)
-	}
-	return prefix + " " + bar + " " + suffix
+	return prefix + " " + uvBar(s.done, s.total, cells, s.color) + " " + suffix
 }
 
 // liveTick is the redraw period (about 10 Hz); a variable so tests can speed it up.
@@ -384,6 +394,7 @@ type LiveOptions struct {
 	Size    func() (cols, rows int) // terminal size, queried every tick (so a resize needs no SIGWINCH handler)
 	Height  int                     // --live-height; <= 0 means half the terminal height (at least 3)
 	ASCII   bool
+	Color   bool
 	Command Kind
 	Now     func() time.Time // clock, time.Now by default
 	Signals <-chan os.Signal // nil: register for os.Interrupt; tests inject one
@@ -427,6 +438,7 @@ func NewLive(inner Renderer, opts LiveOptions) Renderer {
 		state: newLiveState(opts.Command, opts.Now()), scr: &screen{w: opts.Out},
 		stop: make(chan struct{}),
 	}
+	l.state.color = opts.Color
 	sigs := opts.Signals
 	if sigs == nil {
 		l.sigCh = make(chan os.Signal, 1)

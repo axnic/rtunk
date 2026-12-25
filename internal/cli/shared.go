@@ -380,6 +380,7 @@ func buildRenderer(format string, stdout, stderr io.Writer, kind render.Kind, p 
 	}
 	return render.NewLive(inner, render.LiveOptions{
 		Out: stderr, Size: size, Height: p.LiveHeight, ASCII: p.ASCII || !utf8, Command: kind,
+		Color: render.UseColor(isTerminal(stderr), os.Getenv("NO_COLOR")),
 	})
 }
 
