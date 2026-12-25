@@ -157,7 +157,8 @@ Rules:
 
 Implemented by the plain renderer: severity maps `error` to `high`, `warning` to
 `medium`, anything else to `low`; issue lines are `line:col  high|medium|low  message  linter/rule`.
-Skipped linters get one `Skipped  N linters: ...` line before the footer. The footer is
+Skipped linters (a command its own plugin disables) get one `Skipped  N linters: ...` line before
+the footer; a linter rtunk cannot run (unsupported output format, template variable...) is a failure. The footer is
 `Checked N files with M linters in Ts`, followed by a verdict: `✔ no issues`, or `✖ N issues (a high
 · b medium · c low) · F failures`. `fmt` reports `REFORMATTED   N files` (`WOULD REFORMAT` with
 `--check`) plus a verdict.

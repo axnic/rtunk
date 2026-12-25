@@ -184,16 +184,17 @@ func TestFmtCmd_UnstableReportsConflictingLinters(t *testing.T) {
 // TestFmtCmd_ReportsSkippedLinterEvenWhenNothingChanged proves the skipped-linters report
 // survives runStableFormat's "nothing written, nothing to verify" early return -- collectChangedByLinter
 // must track Skipped events, not just Done ones, or this diagnostic silently vanishes in the most
-// common real case (an already-formatted tree with one unsupported/disabled formatter present).
+// common real case (an already-formatted tree with one disabled formatter present).
 func TestFmtCmd_ReportsSkippedLinterEvenWhenNothingChanged(t *testing.T) {
 	cfgPath, repoRoot := writeLinterFixture(t, []string{"badfmt"}, `    - name: badfmt
-      description: A formatter with an unsupported template var -- always Skipped
+      description: A formatter its own plugin disables -- always Skipped
       files: [ALL]
       commands:
         - name: format
-          run: echo ${nonsense}
+          run: "true"
           output: rewrite
           formatter: true
+          enabled: false
 `)
 	require.NoError(t, os.MkdirAll(filepath.Join(repoRoot, "work"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(repoRoot, "work", "a.txt"), []byte("x\n"), 0o644))
