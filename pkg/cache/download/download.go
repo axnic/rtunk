@@ -304,7 +304,14 @@ func fetchToolRef(cfg config.Config, root, repoRoot string, ref Ref, events chan
 		return
 	}
 	env = append(env, extraEnv...)
-	if err := writeShims(root, "tools", ref.ID, version, tool.Shims, env); err != nil {
+	shims := []string(tool.Shims)
+	if len(shims) == 0 {
+		if shims = installedExecutables(installDir); len(shims) == 0 {
+			events <- Event{Ref: ref, Phase: Failed, Err: fmt.Errorf("download: tool %q: package %q installed no executable", ref.ID, tool.Package)}
+			return
+		}
+	}
+	if err := writeShims(root, "tools", ref.ID, version, shims, env); err != nil {
 		events <- Event{Ref: ref, Phase: Failed, Err: err}
 		return
 	}

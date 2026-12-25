@@ -65,8 +65,9 @@ type Tool struct {
 	// `mvdan.cc/sh/v${major_version}/cmd/shfmt`, gitleaks'
 	// `github.com/zricethezav/gitleaks/v${major_version}` -- Go's module-path major-version
 	// convention for v2+); ResolvedPackage substitutes it from a resolved version string.
-	Package          string   `yaml:"package,omitempty"`
-	Download         string   `yaml:"download,omitempty"`
+	Package  string `yaml:"package,omitempty"`
+	Download string `yaml:"download,omitempty"`
+	// Shims are the executables to expose; empty means every one the package installs.
 	Shims            ShimList `yaml:"shims,omitempty"`
 	KnownGoodVersion string   `yaml:"known_good_version,omitempty"`
 	// HealthChecks are invocation templates run once per installed version of this tool, per
@@ -154,8 +155,14 @@ type Linter struct {
 	Tools []string `yaml:"tools,omitempty"`
 	// Download names the download a linter runs straight from, with no tool of its own (real
 	// catalog example: oxipng). Turned into a same-named tool when the source is parsed.
-	Download           string          `yaml:"download,omitempty"`
-	MainTool           string          `yaml:"main_tool,omitempty"`
+	Download string `yaml:"download,omitempty"`
+	MainTool string `yaml:"main_tool,omitempty"`
+	// Runtime alone puts that runtime on PATH (real catalog example: ktlint, a script that needs
+	// java). With Package it also declares the linter's tool inline (rubocop, remark-lint), turned
+	// into a same-named tool like Download.
+	Runtime            string          `yaml:"runtime,omitempty"`
+	Package            string          `yaml:"package,omitempty"`
+	ExtraPackages      []string        `yaml:"extra_packages,omitempty"`
 	Description        string          `yaml:"description,omitempty"`
 	Commands           []Command       `yaml:"commands,omitempty"`
 	DirectConfigs      []string        `yaml:"direct_configs,omitempty"`

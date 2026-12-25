@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/axnic/rtunk/pkg/cache/download"
 	"github.com/axnic/rtunk/pkg/trunk/config"
 )
 
@@ -68,4 +70,36 @@ func TestRun_CommandFiles(t *testing.T) {
 			echoCommand("ruby", "x:1:${target}", "ruby"),
 		}}))
 	})
+}
+
+func TestRun_LinterRuntimeIsOnPath(t *testing.T) {
+	dir, cacheDir := t.TempDir(), t.TempDir()
+	mustWrite(t, filepath.Join(dir, "a.txt"), "x\n")
+	root, err := download.Root(cacheDir)
+	require.NoError(t, err)
+	shim := download.ShimPath(root, "runtimes", "java", "13", "fakejava")
+	require.NoError(t, os.MkdirAll(download.InstallDir(root, "runtimes", "java", "13"), 0o750))
+	require.NoError(t, download.WriteShim(shim, "/bin/echo"))
+
+	cmd := echoCommand("lint", "")
+	cmd.Run = "fakejava x:1:${target}"
+	linter := config.Linter{Name: "ktlint", Files: []string{"ALL"}, Runtime: "java", Commands: []config.Command{cmd}}
+	cfg := config.Config{
+		Runtimes: config.CategoryConfig[config.Runtime]{Definitions: map[string]config.Runtime{
+			"java": {Type: "java", KnownGoodVersion: "13", Shims: config.ShimList{"fakejava"}},
+		}},
+		Lint: config.LintConfig{CategoryConfig: config.CategoryConfig[config.Linter]{
+			Definitions: map[string]config.Linter{"ktlint": linter},
+		}},
+	}
+	events, err := Run(t.Context(), Env{Cfg: cfg, RepoRoot: dir, CacheDir: cacheDir, Concurrency: 1}, nil, notFormatter)
+	require.NoError(t, err)
+	var got []string
+	for ev := range events {
+		require.NoError(t, ev.Err)
+		for _, f := range ev.Findings {
+			got = append(got, f.Message)
+		}
+	}
+	assert.Equal(t, []string{"a.txt"}, got)
 }

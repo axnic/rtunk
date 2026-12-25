@@ -465,6 +465,14 @@ func buildJobs(ctx context.Context, cfg config.Config, root, cacheDir, repoRoot,
 				events <- Event{Linter: name, Phase: Failed, Note: "resolving tools", Err: err, Files: relFiles}
 				return nil
 			}
+			if linter.Runtime != "" && linter.Package == "" { // a package's own shims already carry its runtime
+				dir, err := resolveRuntimeShimDir(cfg, root, cacheDir, repoRoot, linter.Runtime, failed, emit)
+				if err != nil {
+					events <- Event{Linter: name, Phase: Failed, Note: "resolving runtime", Err: err, Files: relFiles}
+					return nil
+				}
+				shimDirs = append(shimDirs, dir)
+			}
 			pathEnv = strings.Join(shimDirs, string(os.PathListSeparator))
 			pathEnvResolved = true
 		}
@@ -1200,6 +1208,9 @@ func requiredRefs(linter config.Linter, include func(config.Command) bool) []dow
 	}
 	for _, id := range linter.Tools {
 		refs = append(refs, download.Ref{Category: "tools", ID: id})
+	}
+	if linter.Runtime != "" && linter.Package == "" {
+		refs = append(refs, download.Ref{Category: "runtimes", ID: linter.Runtime})
 	}
 	return refs
 }
