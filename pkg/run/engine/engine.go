@@ -104,6 +104,9 @@ var supportedOutputFormats = map[string]bool{
 	"rewrite": true, "shfmt": true,
 }
 
+// maxBatchFiles caps the files handed to one invocation of a Batch command.
+const maxBatchFiles = 200
+
 // job is one command invocation queued for a worker: one batch (all matched files, for a Batch
 // command; one file otherwise) of one linter's one command, with that linter's tool shims already
 // resolved onto pathEnv, and -- when cmd.Parser is set -- that parser's own runtime shim directory
@@ -468,6 +471,11 @@ func buildJobs(ctx context.Context, cfg config.Config, root, cacheDir, repoRoot,
 				// (real catalog examples: tflint's and brakeman's first commands). One invocation
 				// per resolved directory is what such a command can actually tell apart.
 				batches = [][]string{targets}
+				if strings.Contains(cmd.Run, "${target}") {
+					// ponytail: fixed cap, make it per-linter if one needs more. Every file at once
+					// segfaults trufflehog from ~500 and passes Linux's 128 KiB per-argument limit.
+					batches = slices.Collect(slices.Chunk(targets, maxBatchFiles))
+				}
 			} else {
 				for _, f := range targets {
 					batches = append(batches, []string{f})
