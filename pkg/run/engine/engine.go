@@ -1008,18 +1008,18 @@ func runBatch(ctx context.Context, j job, repoRoot string, inPlaceMu *sync.Mutex
 	return findings, changedFiles, nil
 }
 
-// commandFailed reports whether exitCode is a genuine failure for cmd: a declared ErrorCodes
-// match, or -- for rewrite/shfmt output specifically -- an exit code outside a declared
-// SuccessCodes list (real catalog formatters specify SuccessCodes, not ErrorCodes; without this
-// second check, an exit code outside SuccessCodes fell through as a clean success with the
-// failure completely swallowed, stderr included). Other Output formats already have their own
-// separate failure signal (pass_fail turns a nonzero exit into a finding; sarif/json formats fail
-// to parse on garbage output), so the second check is scoped to rewrite/shfmt only. msg is
-// out/stderrOut combined and trimmed, for the caller's own error text.
+// commandFailed reports whether exitCode is a genuine failure for cmd, whatever its Output format:
+// an exit code outside a declared SuccessCodes list, a declared ErrorCodes match, or the shell's own
+// 126/127 (command not executable / not found) unless SuccessCodes lists it. Same rules as trunk
+// 1.25.0. A command declaring neither list, which trunk rejects as a config error, only fails on
+// 126/127. msg is out/stderrOut combined and trimmed, for the caller's own error text.
 func commandFailed(cmd config.Command, out, stderrOut string, exitCode int) (msg string, failed bool) {
-	successMismatch := (cmd.Output == "rewrite" || cmd.Output == "shfmt") &&
-		len(cmd.SuccessCodes) > 0 && !slices.Contains(cmd.SuccessCodes, exitCode)
-	if !slices.Contains(cmd.ErrorCodes, exitCode) && !successMismatch {
+	if len(cmd.SuccessCodes) > 0 {
+		failed = !slices.Contains(cmd.SuccessCodes, exitCode)
+	} else {
+		failed = exitCode == 126 || exitCode == 127
+	}
+	if !failed && !slices.Contains(cmd.ErrorCodes, exitCode) {
 		return "", false
 	}
 	msg = strings.TrimSpace(out)

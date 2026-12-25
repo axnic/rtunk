@@ -1,0 +1,72 @@
+package engine
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/axnic/rtunk/pkg/trunk/config"
+)
+
+// runShell runs cmd as the only command of a linter "l" over files (repo-relative name ->
+// content) and returns the linter's terminal event.
+func runShell(t *testing.T, cmd config.Command, files map[string]string) Event {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("invoked via sh -c")
+	}
+	repoRoot := t.TempDir()
+	for name, content := range files {
+		p := filepath.Join(repoRoot, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
+	}
+	cmd.Name = "lint"
+	cfg := config.Config{Lint: config.LintConfig{
+		Files: map[string]config.FileType{},
+		CategoryConfig: config.CategoryConfig[config.Linter]{Definitions: map[string]config.Linter{
+			"l": {Name: "l", Files: []string{"ALL"}, Commands: []config.Command{cmd}},
+		}},
+	}}
+	events, err := Run(context.Background(), Env{Cfg: cfg, RepoRoot: repoRoot, CacheDir: t.TempDir(), Concurrency: 1}, nil, notFormatter)
+	require.NoError(t, err)
+	var last Event
+	for ev := range events {
+		if ev.Phase == Done || ev.Phase == Failed || ev.Phase == Skipped {
+			last = ev
+		}
+	}
+	return last
+}
+
+// TestRun_ExitCodeOutsideDeclaredCodesIsFailed: a linter that crashed or was never found must not
+// pass as a clean run. Expected phases were measured on trunk 1.25.0.
+func TestRun_ExitCodeOutsideDeclaredCodesIsFailed(t *testing.T) {
+	const crash = "echo boom >&2; exit 3"
+	for name, tc := range map[string]struct {
+		cmd  config.Command
+		want Phase
+	}{
+		"regex crash":              {config.Command{Run: crash, Output: "regex", SuccessCodes: []int{0}}, Failed},
+		"sarif crash":              {config.Command{Run: crash, Output: "sarif", SuccessCodes: []int{0, 1}}, Failed},
+		"pass_fail crash":          {config.Command{Run: crash, Output: "pass_fail", SuccessCodes: []int{0, 1}}, Failed},
+		"missing binary":           {config.Command{Run: "nosuchtool ${target}", Output: "regex", ErrorCodes: []int{2}}, Failed},
+		"missing binary, no codes": {config.Command{Run: "nosuchtool ${target}", Output: "pass_fail"}, Failed},
+		"declared success code":    {config.Command{Run: "exit 5", Output: "sarif", SuccessCodes: []int{0, 5}}, Done},
+		"not a declared error":     {config.Command{Run: crash, Output: "regex", ErrorCodes: []int{2}}, Done},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.cmd.ParseRegex = `(?P<path>[^:]+):(?P<line>\d+):(?P<message>.*)`
+			got := runShell(t, tc.cmd, map[string]string{"a.txt": "x\n"})
+			assert.Equal(t, tc.want, got.Phase)
+			if tc.want == Failed {
+				assert.Error(t, got.Err)
+			}
+		})
+	}
+}
