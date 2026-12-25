@@ -46,3 +46,14 @@ func TestLintersDisableCmd_VersionedIDRemoves(t *testing.T) {
 	assert.NotContains(t, string(got), "shellcheck")
 	assert.Contains(t, string(got), "prettier")
 }
+
+func TestLintersEdit_KeepsMapFormEntries(t *testing.T) {
+	path := writeScratchTrunkYAML(t, "version: \"0.1\"\nlint:\n  enabled:\n    - eslint@8.57.0:\n        packages: [react@7.0.0]\n    - prettier\n    - shellcheck: {commands: [lint]}\n")
+
+	_, stderr, err := run2(t, "--config", path, "linters", "disable", "prettier", "shellcheck")
+	require.NoError(t, err, "stderr: %s", stderr)
+
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "version: \"0.1\"\nlint:\n  enabled:\n    - eslint@8.57.0:\n        packages: [react@7.0.0]\n", string(got))
+}

@@ -428,3 +428,78 @@ func TestResolve_LintIgnore(t *testing.T) {
 		})
 	}
 }
+
+func TestResolve_LinterToolsFromMainToolAndPackage(t *testing.T) {
+	file := filepath.Join(t.TempDir(), ".rtunk", "rtunk.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Join(filepath.Dir(file), "p", "linters", "x"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(file), "p", "linters", "x", "plugin.yaml"), []byte(`runtimes:
+  definitions: [{type: node}, {type: java}]
+tools:
+  definitions:
+    - {name: regal, runtime: node, package: regal}
+    - {name: oxlint, runtime: node, package: oxlint}
+    - {name: oxfmt, runtime: node, package: oxfmt}
+lint:
+  definitions:
+    - {name: regal, main_tool: regal}
+    - {name: oxlint, main_tool: oxlint, tools: [oxfmt]}
+    - {name: remark-lint, runtime: node, package: remark-cli, extra_packages: [preset], known_good_version: 12.0.1}
+    - {name: ktlint, runtime: java}
+`), 0o600))
+	require.NoError(t, os.WriteFile(file, []byte(`plugins: {sources: [{id: p, local: .rtunk/p}]}
+lint: {enabled: [regal, oxlint, remark-lint, ktlint]}
+`), 0o600))
+
+	cfg, err := config.Resolve(file, t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, cfg.Validate())
+	assert.Equal(t, []string{"regal"}, cfg.Lint.Definitions["regal"].Tools)
+	assert.Equal(t, []string{"oxlint", "oxfmt"}, cfg.Lint.Definitions["oxlint"].Tools)
+	assert.Equal(t, []string{"remark-lint"}, cfg.Lint.Definitions["remark-lint"].Tools)
+	assert.Equal(t, config.Tool{
+		Name: "remark-lint", Runtime: "node", Package: "remark-cli", ExtraPackages: []string{"preset"}, KnownGoodVersion: "12.0.1",
+	}, cfg.Tools["remark-lint"])
+	assert.Empty(t, cfg.Lint.Definitions["ktlint"].Tools)
+	assert.Contains(t, cfg.Runtimes.Definitions, "java")
+}
+
+func TestResolve_EnabledMapForm(t *testing.T) {
+	resolve := func(t *testing.T, enabled string) (config.Config, error) {
+		t.Helper()
+		file := filepath.Join(t.TempDir(), "rtunk.yaml")
+		require.NoError(t, os.WriteFile(file, []byte(`lint:
+  definitions:
+    - name: ruff
+      runtime: python
+      package: ruff
+      commands: [{name: lint}, {name: format, enabled: false}]
+    - {name: plain}
+  enabled:
+    - plain
+    - `+enabled+"\n"), 0o600))
+		return config.Resolve(file, t.TempDir())
+	}
+
+	t.Run("commands", func(t *testing.T) {
+		cfg, err := resolve(t, "ruff@0.14.3: {commands: [format]}")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"plain", "ruff@0.14.3"}, cfg.Lint.Enabled)
+		assert.Equal(t, []config.Command{{Name: "format"}}, cfg.Lint.Definitions["ruff"].Commands)
+	})
+	t.Run("packages", func(t *testing.T) {
+		cfg, err := resolve(t, "ruff@0.14.3: {packages: [nbqa@1.8.5, bare]}")
+		require.NoError(t, err)
+		require.Len(t, cfg.Lint.Definitions["ruff"].Tools, 1)
+		id := cfg.Lint.Definitions["ruff"].Tools[0]
+		assert.Regexp(t, `^ruff\+[0-9a-f]{8}$`, id, "its own install, not the one shared by plain ruff@0.14.3")
+		assert.Equal(t, []string{"nbqa==1.8.5", "bare"}, cfg.Tools[id].ExtraPackages)
+	})
+	t.Run("unknown command", func(t *testing.T) {
+		_, err := resolve(t, "ruff: {commands: [nope]}")
+		require.ErrorContains(t, err, `ruff has no command "nope"`)
+	})
+	t.Run("packages without a package manager", func(t *testing.T) {
+		_, err := resolve(t, "plain: {packages: [x]}")
+		require.ErrorContains(t, err, "plain does not support packages")
+	})
+}

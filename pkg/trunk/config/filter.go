@@ -10,7 +10,7 @@ import "strings"
 // still be caught as a duplicate; it just won't survive into the returned Config.
 //
 // "Used by the enabled ones" follows the reference graph one hop at a time: an enabled linter's
-// tools:/files:/commands[].parser.runtime, then a kept tool's runtime:/download:, an enabled
+// tools:/files:/runtime:/commands[].parser.runtime, then a kept tool's runtime:/download:, an enabled
 // action's runtime:, and a kept runtime's download:. A kept FileType's own inherit: chain is
 // followed to a fixed point (unlike the rest of the graph, it can be more than one hop deep —
 // e.g. bazel -> bazel-build -> ...). There's no cycle to worry about elsewhere (a Tool/Runtime
@@ -25,7 +25,7 @@ func filterEnabled(cfg *Config) {
 		for _, t := range l.Tools {
 			toolIDs[t] = struct{}{}
 		}
-		for _, f := range l.Files {
+		for _, f := range l.FileTypes() {
 			fileIDs[f] = struct{}{}
 		}
 	}
@@ -34,6 +34,9 @@ func filterEnabled(cfg *Config) {
 
 	runtimeIDs := enabledIDs(cfg.Runtimes.Enabled)
 	for _, l := range keepLint {
+		if l.Runtime != "" {
+			runtimeIDs[l.Runtime] = struct{}{}
+		}
 		for _, cmd := range l.Commands {
 			if cmd.Parser != nil && cmd.Parser.Runtime != "" {
 				runtimeIDs[cmd.Parser.Runtime] = struct{}{}

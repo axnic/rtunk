@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -64,8 +65,9 @@ type Tool struct {
 	// `mvdan.cc/sh/v${major_version}/cmd/shfmt`, gitleaks'
 	// `github.com/zricethezav/gitleaks/v${major_version}` -- Go's module-path major-version
 	// convention for v2+); ResolvedPackage substitutes it from a resolved version string.
-	Package          string   `yaml:"package,omitempty"`
-	Download         string   `yaml:"download,omitempty"`
+	Package  string `yaml:"package,omitempty"`
+	Download string `yaml:"download,omitempty"`
+	// Shims are the executables to expose; empty means every one the package installs.
 	Shims            ShimList `yaml:"shims,omitempty"`
 	KnownGoodVersion string   `yaml:"known_good_version,omitempty"`
 	// HealthChecks are invocation templates run once per installed version of this tool, per
@@ -153,20 +155,28 @@ type Linter struct {
 	Tools []string `yaml:"tools,omitempty"`
 	// Download names the download a linter runs straight from, with no tool of its own (real
 	// catalog example: oxipng). Turned into a same-named tool when the source is parsed.
-	Download           string          `yaml:"download,omitempty"`
-	MainTool           string          `yaml:"main_tool,omitempty"`
-	Description        string          `yaml:"description,omitempty"`
-	Commands           []Command       `yaml:"commands,omitempty"`
-	DirectConfigs      []string        `yaml:"direct_configs,omitempty"`
-	AffectsCache       []string        `yaml:"affects_cache,omitempty"`
-	IssueURLFormat     string          `yaml:"issue_url_format,omitempty"`
-	SuggestIf          string          `yaml:"suggest_if,omitempty"`
-	KnownGoodVersion   string          `yaml:"known_good_version,omitempty"`
-	KnownBadVersions   []string        `yaml:"known_bad_versions,omitempty"`
-	SupportedPlatforms []string        `yaml:"supported_platforms,omitempty"`
-	RunTimeout         string          `yaml:"run_timeout,omitempty"`
-	CacheResults       *bool           `yaml:"cache_results,omitempty"`
-	VersionCommand     *VersionCommand `yaml:"version_command,omitempty"`
+	Download string `yaml:"download,omitempty"`
+	MainTool string `yaml:"main_tool,omitempty"`
+	// Runtime alone puts that runtime on PATH (real catalog example: ktlint, a script that needs
+	// java). With Package it also declares the linter's tool inline (rubocop, remark-lint), turned
+	// into a same-named tool like Download.
+	Runtime       string   `yaml:"runtime,omitempty"`
+	Package       string   `yaml:"package,omitempty"`
+	ExtraPackages []string `yaml:"extra_packages,omitempty"`
+	Description   string   `yaml:"description,omitempty"`
+	// Environment adds variables to every command of the linter; a PATH entry extends its PATH.
+	Environment        []EnvironmentEntry `yaml:"environment,omitempty"`
+	Commands           []Command          `yaml:"commands,omitempty"`
+	DirectConfigs      []string           `yaml:"direct_configs,omitempty"`
+	AffectsCache       []string           `yaml:"affects_cache,omitempty"`
+	IssueURLFormat     string             `yaml:"issue_url_format,omitempty"`
+	SuggestIf          string             `yaml:"suggest_if,omitempty"`
+	KnownGoodVersion   string             `yaml:"known_good_version,omitempty"`
+	KnownBadVersions   []string           `yaml:"known_bad_versions,omitempty"`
+	SupportedPlatforms []string           `yaml:"supported_platforms,omitempty"`
+	RunTimeout         string             `yaml:"run_timeout,omitempty"`
+	CacheResults       *bool              `yaml:"cache_results,omitempty"`
+	VersionCommand     *VersionCommand    `yaml:"version_command,omitempty"`
 	// Deprecated is a human-readable migration message naming this linter's replacement (real
 	// catalog example: linters/black/plugin.yaml's black-py, linters/rubocop/plugin.yaml's
 	// rubocop-fmt) -- surfaced as a warning by CheckDeprecations for any enabled linter that
@@ -194,23 +204,56 @@ type Linter struct {
 	SourceRoot string `yaml:"-" json:"-"`
 }
 
+// FileTypes is every file type a command of l that is not disabled runs on: the command's own
+// Files, else l.Files.
+func (l Linter) FileTypes() []string {
+	if !slices.ContainsFunc(l.Commands, func(c Command) bool { return len(c.Files) > 0 }) {
+		return l.Files
+	}
+	var out []string
+	for _, c := range l.Commands {
+		if c.Enabled != nil && !*c.Enabled {
+			continue
+		}
+		for _, f := range c.FileTypes(l) {
+			if !slices.Contains(out, f) {
+				out = append(out, f)
+			}
+		}
+	}
+	return out
+}
+
+// FileTypes is the file types c runs on as a command of l.
+func (c Command) FileTypes(l Linter) []string {
+	if len(c.Files) > 0 {
+		return c.Files
+	}
+	return l.Files
+}
+
 // Command is one invocation of a Linter (ARCHITECTURE.md `commands[]`): a checker command by
 // default, or a formatter when InPlace+Formatter are set.
 type Command struct {
-	Name           string `yaml:"name"`
-	Run            string `yaml:"run"`
-	Output         string `yaml:"output,omitempty"`
-	SuccessCodes   []int  `yaml:"success_codes,omitempty"`
-	ErrorCodes     []int  `yaml:"error_codes,omitempty"`
-	Batch          bool   `yaml:"batch,omitempty"`
-	ReadOutputFrom string `yaml:"read_output_from,omitempty"`
-	SandboxType    string `yaml:"sandbox_type,omitempty"`
-	RunFrom        string `yaml:"run_from,omitempty"`
-	Target         string `yaml:"target,omitempty"`
-	ParseRegex     string `yaml:"parse_regex,omitempty"`
-	Version        string `yaml:"version,omitempty"`
-	InPlace        bool   `yaml:"in_place,omitempty"`
-	Formatter      bool   `yaml:"formatter,omitempty"`
+	Name string `yaml:"name"`
+	Run  string `yaml:"run"`
+	// Files replaces the linter's own Files for this command (real catalog example: ruff).
+	Files          []string `yaml:"files,omitempty"`
+	Output         string   `yaml:"output,omitempty"`
+	SuccessCodes   []int    `yaml:"success_codes,omitempty"`
+	ErrorCodes     []int    `yaml:"error_codes,omitempty"`
+	Batch          bool     `yaml:"batch,omitempty"`
+	ReadOutputFrom string   `yaml:"read_output_from,omitempty"`
+	SandboxType    string   `yaml:"sandbox_type,omitempty"`
+	RunFrom        string   `yaml:"run_from,omitempty"`
+	Target         string   `yaml:"target,omitempty"`
+	// Stdin sends each file's content to the command on stdin, one file per invocation. A formatter
+	// that is not InPlace always gets it, whatever this says.
+	Stdin      bool   `yaml:"stdin,omitempty"`
+	ParseRegex string `yaml:"parse_regex,omitempty"`
+	Version    string `yaml:"version,omitempty"`
+	InPlace    bool   `yaml:"in_place,omitempty"`
+	Formatter  bool   `yaml:"formatter,omitempty"`
 	// FixPrompt/FixVerb are a fix command's own short human-readable label and action verb (real
 	// catalog example: linters/dart/plugin.yaml's fix command, in_place without formatter --
 	// exactly the non-formatter fix shape entry #1 models), meant for an interactive "apply this
@@ -241,9 +284,7 @@ type Command struct {
 	// Enabled defaults a command on (nil) or explicitly off (real catalog example: ruff's own
 	// "format" command sets false, since ruff-format competes with black) -- distinct from
 	// Linter-level enable/disable (trunk.yaml's lint.enabled: list), which this field does not
-	// touch. rtunk has no trunk.yaml-level override for a single command's own Enabled today
-	// (a real gap, deliberately out of scope); this field only ever reflects what the plugin
-	// source's own catalog data says.
+	// touch. The map form of a lint.enabled entry overrides it (see applyOptions).
 	Enabled *bool   `yaml:"enabled,omitempty"`
 	Parser  *Parser `yaml:"parser,omitempty"`
 	// DisableUpstream is parsed but not consumed. The real cached trunk-io/plugins catalog (12

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // lockClaim is what a lock file at <installDir>.lock holds while a repository is fetching and
@@ -26,13 +27,32 @@ var (
 	heldLocks = map[string]bool{}
 )
 
-// acquireInstallLock claims installDir's lock, or reports who already holds it. The caller must
-// call release exactly once it is done installing (success or failure) if err is nil.
+// lockWait bounds how long acquireInstallLock waits for a live holder. A dead one never blocks
+// (see holderAlive), so this only ends a wait on a hung install or a recycled PID.
+var lockWait = 15 * time.Minute
+
+var lockPoll = 100 * time.Millisecond // a var for the tests
+
+var errLockHeld = errors.New("retry later")
+
+// acquireInstallLock claims installDir's lock, waiting for another live install to finish. The
+// caller must check afterwards whether that install already did the job, and must call release
+// exactly once when done (success or failure) if err is nil.
+func acquireInstallLock(installDir, repoRoot string) (release func(), err error) {
+	for deadline := time.Now().Add(lockWait); ; time.Sleep(lockPoll) {
+		release, err = tryInstallLock(installDir, repoRoot)
+		if !errors.Is(err, errLockHeld) || time.Now().After(deadline) {
+			return release, err
+		}
+	}
+}
+
+// tryInstallLock claims installDir's lock, or fails with errLockHeld naming who holds it.
 //
 // The claim is written to a temp file first and hard-linked into place: os.Link fails with EEXIST
 // if the lock already exists, so the lock file appears atomically with its full contents -- a
 // racing reader never sees a half-written (empty) claim and mistakes a live lock for a stale one.
-func acquireInstallLock(installDir, repoRoot string) (release func(), err error) {
+func tryInstallLock(installDir, repoRoot string) (release func(), err error) {
 	lockPath := installDir + ".lock"
 	data, err := json.Marshal(lockClaim{PID: os.Getpid(), Repo: repoRoot})
 	if err != nil {
@@ -89,8 +109,8 @@ func acquireInstallLock(installDir, repoRoot string) (release func(), err error)
 		}
 		var held lockClaim
 		if json.Unmarshal(existing, &held) == nil && holderAlive(held.PID, lockPath) {
-			return nil, fmt.Errorf("download: repository %q is already installing %s (pid %d, lock %s); retry later",
-				held.Repo, installDir, held.PID, lockPath)
+			return nil, fmt.Errorf("download: repository %q is already installing %s (pid %d, lock %s); %w",
+				held.Repo, installDir, held.PID, lockPath, errLockHeld)
 		}
 		// Stale: crashed holder, or an unparseable leftover.
 		// ponytail: two processes reclaiming the same stale lock at the same instant can both

@@ -113,11 +113,11 @@ already declare and what a custom cache location already implies.
 - **Downloaded archives aren't kept after install.** Once a tool or runtime is installed, the
   archive used to install it is not retained — the cache does not keep growing from one-time
   downloads that are never read again.
-- **Concurrent installs fail fast, by name.** While an item is being downloaded and installed, it is
+- **Concurrent installs wait for each other.** While an item is being downloaded and installed, it is
   marked as in progress, naming the repository and process doing the work. A second process that
   finds that mark either proceeds immediately, if the recorded process is no longer running, or
-  stops immediately with an error naming which repository is currently installing which item and
-  suggesting a retry later — it never waits.
+  waits for that install to finish and uses it. A wait of 15 minutes ends with an error naming which
+  repository is currently installing which item.
 - **One shared implementation for variable substitution and runtime resolution.** Checking/
   formatting and actions resolve invocation variables and locate runtime shims through the same
   logic, so a fix or a new variable is never applied in only one of the two places.
@@ -148,8 +148,8 @@ keeps exactly the installs, registry entries, and logs that a currently-existing
 configured repository still needs, drops a repository that no longer exists from its own record,
 and removes everything else; no archive remains on disk once its tool or runtime has finished
 installing; two processes racing to install the same item never corrupt it or duplicate the work —
-the second either proceeds after a stale in-progress mark clears, or stops immediately with an error
-naming the repository and item, never waiting; every catalog field listed above is verified against
+the second either proceeds after a stale in-progress mark clears, or waits and uses the first one's
+install; every catalog field listed above is verified against
 at least one real plugin in the catalog that declares it.
 
 ## v0.12 — Renovate integration, promoted to a public command

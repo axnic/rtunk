@@ -42,7 +42,7 @@ sequenceDiagram
     end
     CLI->>Download: provision every matched linter's tools/runtimes
     loop each tool/runtime needed
-        Download->>Download: acquire a lock at its install location (fail fast if already locked)
+        Download->>Download: acquire a lock at its install location (wait if already locked)
         alt already installed
             Download->>Download: release lock, already cached
         else not installed

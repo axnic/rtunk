@@ -33,7 +33,8 @@ import (
 // linter's file set into one shared walk -- simpler, correct, and fine at v0.3's scale; combine
 // them if `rtunk check` on a large repo with many enabled linters gets slow.
 func Files(cfg config.Config, linter config.Linter, repoRoot string, paths []string) ([]string, error) {
-	if len(linter.Files) == 0 {
+	types := linter.FileTypes()
+	if len(types) == 0 {
 		return nil, nil
 	}
 
@@ -52,7 +53,7 @@ func Files(cfg config.Config, linter config.Linter, repoRoot string, paths []str
 			return nil, err
 		}
 		if !info.IsDir() {
-			if !seen[p] && matchesAny(cfg.Lint.Files, linter.Files, p) {
+			if !seen[p] && matchesAny(cfg.Lint.Files, types, p) {
 				seen[p] = true
 				out = append(out, p)
 			}
@@ -72,7 +73,7 @@ func Files(cfg config.Config, linter config.Linter, repoRoot string, paths []str
 			if seen[path] {
 				return nil
 			}
-			if matchesAny(cfg.Lint.Files, linter.Files, path) {
+			if matchesAny(cfg.Lint.Files, types, path) {
 				seen[path] = true
 				out = append(out, path)
 			}
@@ -294,5 +295,5 @@ func matchesRequiredYAMLKeys(keys []string, path string) bool {
 // Matches reports whether path (absolute, so shebang files can be read) is one of linter's files.
 // The same predicate Files applies, exported for `rtunk linters list`'s per-linter file counts.
 func Matches(cfg config.Config, linter config.Linter, path string) bool {
-	return len(linter.Files) > 0 && matchesAny(cfg.Lint.Files, linter.Files, path)
+	return matchesAny(cfg.Lint.Files, linter.FileTypes(), path)
 }

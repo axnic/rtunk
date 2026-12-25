@@ -113,7 +113,7 @@ func TestRun_LogsFailedLinterEndWithError(t *testing.T) {
 	assert.Contains(t, logged[4].Err, "exited 1")
 }
 
-func TestRun_LogsSkippedLinterFromBuildJobs(t *testing.T) {
+func TestRun_LogsUnrunnableLinterFromBuildJobs(t *testing.T) {
 	repoRoot := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(repoRoot, "a.txt"), []byte("x\n"), 0o644))
 	cfg := config.Config{Lint: config.LintConfig{
@@ -125,9 +125,9 @@ func TestRun_LogsSkippedLinterFromBuildJobs(t *testing.T) {
 
 	logged, _ := runLogged(t, cfg, repoRoot, t.TempDir())
 
-	require.Equal(t, []string{"run_start", "linter_end", "run_end"}, kinds(logged), "no job ran, but the skip must still be logged")
-	assert.Equal(t, "Skipped", logged[1].Phase)
-	assert.Contains(t, logged[1].Note, "unsupported output format")
+	require.Equal(t, []string{"run_start", "linter_end", "run_end"}, kinds(logged), "no job ran, but the failure must still be logged")
+	assert.Equal(t, "Failed", logged[1].Phase)
+	assert.Contains(t, logged[1].Err, "unsupported output format")
 }
 
 func TestRun_LogsParserStepFindingsAndToolVersions(t *testing.T) {

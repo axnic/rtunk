@@ -9,20 +9,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestResolveRunFrom_EmptyAndParent(t *testing.T) {
+func TestResolveRunFrom_Empty(t *testing.T) {
 	repoRoot := t.TempDir()
 	sub := filepath.Join(repoRoot, "a", "b")
 	require.NoError(t, os.MkdirAll(sub, 0o755))
 	target := filepath.Join(sub, "file.txt")
 	require.NoError(t, os.WriteFile(target, []byte("x"), 0o644))
 
-	for _, runFrom := range []string{"", "${parent}"} {
-		dir, ok := ResolveRunFrom(runFrom, target, repoRoot, nil)
-		require.True(t, ok)
-		assert.Equal(t, repoRoot, dir, "runFrom=%q", runFrom)
-	}
+	dir, ok := ResolveRunFrom("", target, repoRoot, nil)
+	require.True(t, ok)
+	assert.Equal(t, repoRoot, dir)
 }
 
+// Measured on trunk 1.25.0: ${parent} is the file's own directory, like ${target_directory}.
 func TestResolveRunFrom_TargetDirectory(t *testing.T) {
 	repoRoot := t.TempDir()
 	sub := filepath.Join(repoRoot, "a", "b")
@@ -30,9 +29,11 @@ func TestResolveRunFrom_TargetDirectory(t *testing.T) {
 	target := filepath.Join(sub, "file.txt")
 	require.NoError(t, os.WriteFile(target, []byte("x"), 0o644))
 
-	dir, ok := ResolveRunFrom("${target_directory}", target, repoRoot, nil)
-	require.True(t, ok)
-	assert.Equal(t, sub, dir)
+	for _, runFrom := range []string{"${target_directory}", "${parent}"} {
+		dir, ok := ResolveRunFrom(runFrom, target, repoRoot, nil)
+		require.True(t, ok)
+		assert.Equal(t, sub, dir, "runFrom=%q", runFrom)
+	}
 }
 
 func TestResolveRunFrom_RootOrParentWith_FoundAtIntermediateLevel(t *testing.T) {

@@ -22,8 +22,8 @@ var ErrEmptyPattern = errors.New("output: empty ParseRegex pattern")
 // entry for is simply never looked up: it isn't mapped to anything, on principle, not detected and
 // aliased to its closest match (trunk's own catalog has at least one real inconsistency of this
 // exact shape -- see the design spec). A table entry whose group is absent from a given pattern
-// (e.g. no severity, no col) leaves that Finding field zero-valued, the same convention every
-// other parser in this package already uses. Real trunk docs mark "path" as the only required
+// (e.g. no code, no col) leaves that Finding field zero-valued, the same convention every other
+// parser in this package already uses, except severity: trunk reports those findings as high. Real trunk docs mark "path" as the only required
 // group; a match missing it produces a Finding with an empty File rather than erroring, since a
 // missing group is a config-authoring mistake in the catalog, not a signal to fail the whole run.
 func ParseFromRegex(pattern string, data []byte, linter string) ([]Finding, error) {
@@ -38,7 +38,7 @@ func ParseFromRegex(pattern string, data []byte, linter string) ([]Finding, erro
 
 	var findings []Finding
 	for _, m := range re.FindAllStringSubmatch(string(data), -1) {
-		f := Finding{Linter: linter}
+		f := Finding{Linter: linter, Severity: "error"}
 		for i, name := range names {
 			if i == 0 || i >= len(m) {
 				continue
@@ -55,7 +55,9 @@ func ParseFromRegex(pattern string, data []byte, linter string) ([]Finding, erro
 			case "message":
 				f.Message = m[i]
 			case "severity":
-				f.Severity = regexSeverity(m[i])
+				if m[i] != "" {
+					f.Severity = regexSeverity(m[i])
+				}
 			}
 		}
 		findings = append(findings, f)

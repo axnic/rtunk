@@ -1,10 +1,16 @@
 package config
 
 import (
+	"bytes"
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -32,7 +38,8 @@ type trunkFile struct {
 		Enabled []string `yaml:"enabled"`
 	} `yaml:"runtimes"`
 	Lint struct {
-		Enabled  []string     `yaml:"enabled"`
+		Entries  []yaml.Node  `yaml:"enabled"` // split into Enabled and options by readTrunkFile
+		Enabled  []string     `yaml:"-"`
 		Disabled []string     `yaml:"disabled"` // dropped from Enabled by readLayered, whichever file enabled them
 		Ignore   []IgnoreRule `yaml:"ignore"`
 		// Definitions stay raw nodes: overlayLinters must tell a key left out from a zero value.
@@ -45,7 +52,9 @@ type trunkFile struct {
 		Disabled []string `yaml:"disabled"`
 	} `yaml:"actions"`
 
-	enabledFrom, disabledFrom map[string]string // see LintConfig; filled by readLayered
+	warnings                  []string
+	options                   map[string]linterOptions // by bare id, of the lint.enabled entries that have some
+	enabledFrom, disabledFrom map[string]string        // see LintConfig; filled by readLayered
 }
 
 // pluginFile is the raw shape of one plugin.yaml: any mix of the section kinds below
@@ -116,6 +125,7 @@ func resolveMerged(file, cacheDir string) (cfg Config, err error) {
 		return cfg, err
 	}
 	cfg.Version = tf.Version
+	cfg.Warnings = tf.warnings
 	cfg.CLI.Version = tf.CLI.Version
 	cfg.Runtimes.Enabled = tf.Runtimes.Enabled
 	cfg.Lint.Enabled = tf.Lint.Enabled
@@ -170,6 +180,9 @@ func resolveMerged(file, cacheDir string) (cfg Config, err error) {
 		return cfg, &ParseError{Path: file, Err: err}
 	}
 	addLinterTools(sourceDefs{Lint: cfg.Lint.Definitions, Tools: cfg.Tools})
+	if err := applyOptions(&cfg, tf.options); err != nil {
+		return cfg, &ParseError{Path: file, Err: err}
+	}
 
 	return cfg, errors.Join(errs...)
 }
@@ -224,7 +237,123 @@ func readTrunkFile(path string) (trunkFile, error) {
 	if err := yaml.Unmarshal(data, &tf); err != nil {
 		return tf, &ParseError{Path: path, Err: err}
 	}
+	tf.options = map[string]linterOptions{}
+	for i := range tf.Lint.Entries {
+		if err := tf.addEnabledEntry(&tf.Lint.Entries[i]); err != nil {
+			return tf, &ParseError{Path: path, Err: err}
+		}
+	}
+	tf.warnings = fileWarnings(filepath.Base(path), data, tf)
 	return tf, nil
+}
+
+// unknownKeyRE matches yaml.v3's KnownFields error for one key.
+var unknownKeyRE = regexp.MustCompile(`^line (\d+): field (.+) not found in type`)
+
+// fileWarnings lists what one config file says that has no effect: keys rtunk does not read
+// (misspelled, or a trunk section it does not support) and linters it both enables and disables.
+func fileWarnings(name string, data []byte, tf trunkFile) []string {
+	var out []string
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	var typeErr *yaml.TypeError
+	if err := dec.Decode(&trunkFile{}); errors.As(err, &typeErr) {
+		for _, e := range typeErr.Errors {
+			if m := unknownKeyRE.FindStringSubmatch(e); m != nil {
+				out = append(out, fmt.Sprintf("%s:%s: key %q is not supported and has no effect", name, m[1], m[2]))
+			}
+		}
+	}
+	off := enabledIDs(tf.Lint.Disabled)
+	for _, e := range tf.Lint.Enabled {
+		if _, ok := off[bareID(e)]; ok {
+			out = append(out, fmt.Sprintf("%s: %s is both enabled and disabled, it stays disabled", name, bareID(e)))
+		}
+	}
+	return out
+}
+
+// linterOptions is what the map form of a lint.enabled entry sets
+// (`- eslint@8.57.0: {packages: [...]}`).
+type linterOptions struct {
+	Commands []string `yaml:"commands"` // the only commands to run, whatever their own enabled:
+	Packages []string `yaml:"packages"` // installed next to the linter's own, as name@version
+}
+
+// addEnabledEntry reads one lint.enabled entry, either `id@version` or its map form.
+func (tf *trunkFile) addEnabledEntry(n *yaml.Node) error {
+	if n.Kind != yaml.MappingNode {
+		var e string
+		if err := n.Decode(&e); err != nil {
+			return err
+		}
+		tf.Lint.Enabled = append(tf.Lint.Enabled, e)
+		return nil
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		var o linterOptions
+		if err := n.Content[i+1].Decode(&o); err != nil {
+			return err
+		}
+		tf.Lint.Enabled = append(tf.Lint.Enabled, n.Content[i].Value)
+		tf.options[bareID(n.Content[i].Value)] = o
+	}
+	return nil
+}
+
+// packageVersionSeparator is how each package manager spells trunk's `name@version`, where it is
+// not "@" already.
+var packageVersionSeparator = map[string]string{"python": "==", "ruby": ":", "php": ":"}
+
+// applyOptions applies the map-form lint.enabled entries to the linters they enable.
+func applyOptions(cfg *Config, options map[string]linterOptions) error {
+	for id, o := range options {
+		l, ok := cfg.Lint.Definitions[id]
+		if !ok {
+			continue // an unknown id, options or not
+		}
+		if len(o.Commands) > 0 {
+			var cmds []Command
+			for _, c := range l.Commands {
+				if slices.Contains(o.Commands, c.Name) {
+					c.Enabled = nil
+					cmds = append(cmds, c)
+				}
+			}
+			for _, name := range o.Commands {
+				if !slices.ContainsFunc(cmds, func(c Command) bool { return c.Name == name }) {
+					return fmt.Errorf("lint.enabled: %s has no command %q", id, name)
+				}
+			}
+			l.Commands = cmds
+		}
+		if len(o.Packages) > 0 {
+			var toolID string
+			if len(l.Tools) > 0 {
+				toolID = cmp.Or(l.MainTool, l.Tools[0])
+			}
+			t := cfg.Tools[toolID]
+			if t.Package == "" {
+				return fmt.Errorf("lint.enabled: %s does not support packages: it is not installed by a package manager", id)
+			}
+			t.ExtraPackages = slices.Clone(t.ExtraPackages)
+			for _, p := range o.Packages {
+				if i, sep := strings.LastIndex(p, "@"), packageVersionSeparator[t.Runtime]; i > 0 && sep != "" {
+					p = p[:i] + sep + p[i+1:]
+				}
+				t.ExtraPackages = append(t.ExtraPackages, p)
+			}
+			// Installs are keyed by tool id and version: a set of packages needs an id of its own.
+			sum := sha256.Sum256([]byte(strings.Join(t.ExtraPackages, "\n")))
+			t.Name = toolID + "+" + hex.EncodeToString(sum[:4])
+			cfg.Tools[t.Name] = t
+			l.Tools = slices.Clone(l.Tools)
+			l.Tools[slices.Index(l.Tools, toolID)] = t.Name
+			l.MainTool = t.Name
+		}
+		cfg.Lint.Definitions[id] = l
+	}
+	return nil
 }
 
 // overrideFiles are the local override files read, in this order, from the directory of the
@@ -277,6 +406,7 @@ func bareID(entry string) string {
 // merge applies an override file: its scalars replace the base's when set, its plugin sources
 // merge by id, and its lists add to the base's (see mergeEnabled).
 func (tf *trunkFile) merge(o trunkFile) {
+	tf.warnings = append(tf.warnings, o.warnings...)
 	tf.Version = cmp.Or(o.Version, tf.Version)
 	tf.CLI.Version = cmp.Or(o.CLI.Version, tf.CLI.Version)
 	for _, src := range o.Plugins.Sources {
@@ -288,6 +418,10 @@ func (tf *trunkFile) merge(o trunkFile) {
 	}
 	tf.Runtimes.Enabled = mergeEnabled(tf.Runtimes.Enabled, o.Runtimes.Enabled)
 	tf.Lint.Enabled = mergeEnabled(tf.Lint.Enabled, o.Lint.Enabled)
+	for _, e := range o.Lint.Enabled {
+		delete(tf.options, bareID(e)) // the later entry replaces the whole earlier one
+	}
+	maps.Copy(tf.options, o.options)
 	tf.Lint.Disabled = append(tf.Lint.Disabled, o.Lint.Disabled...)
 	tf.Lint.Ignore = append(tf.Lint.Ignore, o.Lint.Ignore...)
 	tf.Lint.Definitions = append(tf.Lint.Definitions, o.Lint.Definitions...)
@@ -400,15 +534,24 @@ func parseSourceDir(dir string) (defs sourceDefs, dupErrs []error, err error) {
 	return defs, dupErrs, nil
 }
 
-// addLinterTools gives every linter that downloads its binary itself the tool the engine
-// installs and puts on PATH.
+// addLinterTools makes Tools list everything the engine must install and put on PATH for a
+// linter: its main_tool, and the tool it declares inline (download, or runtime and package).
 func addLinterTools(defs sourceDefs) {
 	for name, l := range defs.Lint {
-		if l.Download == "" || len(l.Tools) > 0 {
+		if _, ok := defs.Tools[l.MainTool]; ok && !slices.Contains(l.Tools, l.MainTool) {
+			l.Tools = append([]string{l.MainTool}, l.Tools...)
+			defs.Lint[name] = l
+		}
+		packaged := l.Runtime != "" && l.Package != ""
+		if (l.Download == "" && !packaged) || len(l.Tools) > 0 {
 			continue
 		}
 		if _, ok := defs.Tools[name]; !ok {
-			defs.Tools[name] = Tool{Name: name, Download: l.Download, Shims: []string{name}, KnownGoodVersion: l.KnownGoodVersion}
+			t := Tool{Name: name, Download: l.Download, Shims: []string{name}, KnownGoodVersion: l.KnownGoodVersion}
+			if l.Download == "" {
+				t.Runtime, t.Package, t.ExtraPackages, t.Shims = l.Runtime, l.Package, l.ExtraPackages, nil
+			}
+			defs.Tools[name] = t
 		}
 		l.Tools = []string{name}
 		defs.Lint[name] = l

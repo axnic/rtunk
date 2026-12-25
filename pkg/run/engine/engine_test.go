@@ -100,7 +100,7 @@ func main() {
 	case "taplofake":
 		// A real taplo codespan_reporting diagnostic block (shape captured in parse_test.go's
 		// TestParseTaplo), referencing the actual target file this invocation was given.
-		fmt.Print("error: invalid TOML\n  ┌─ " + args[1] + ":2:8\n  │\n2 │ name = \"test\n  │        ^ unexpected token\n")
+		fmt.Fprint(os.Stderr, "error: invalid TOML\n  ┌─ " + args[1] + ":2:8\n  │\n2 │ name = \"test\n  │        ^ unexpected token\n")
 	case "emptyjson":
 		// Prints nothing: stands in for a clean run (or an OS-gated command variant) that
 		// produces genuinely empty stdout on a JSON-shaped Output format.
@@ -452,51 +452,51 @@ func TestRun(t *testing.T) {
 
 	skipFormatEv, ok := byLinter["fakeskipformat"]
 	require.True(t, ok)
-	assert.Equal(t, Skipped, skipFormatEv.Phase)
-	assert.Contains(t, skipFormatEv.Note, "xml")
+	assert.Equal(t, Failed, skipFormatEv.Phase)
+	assert.ErrorContains(t, skipFormatEv.Err, "xml")
 
 	skipVarEv, ok := byLinter["fakeskipvar"]
 	require.True(t, ok)
-	assert.Equal(t, Skipped, skipVarEv.Phase)
-	assert.Contains(t, skipVarEv.Note, "workspace")
+	assert.Equal(t, Failed, skipVarEv.Phase)
+	assert.ErrorContains(t, skipVarEv.Err, "workspace")
 
 	skipVarCommaEv, ok := byLinter["fakeskipvarcomma"]
 	require.True(t, ok)
-	assert.Equal(t, Skipped, skipVarCommaEv.Phase)
-	assert.Equal(t, `unsupported template var "${target,}"`, skipVarCommaEv.Note)
+	assert.Equal(t, Failed, skipVarCommaEv.Phase)
+	assert.ErrorContains(t, skipVarCommaEv.Err, `unsupported template var "${target,}"`)
 
 	skipVarUpstreamEv, ok := byLinter["fakeskipvarupstream"]
 	require.True(t, ok)
-	assert.Equal(t, Skipped, skipVarUpstreamEv.Phase)
-	assert.Equal(t, `unsupported template var "${upstream-ref}"`, skipVarUpstreamEv.Note)
+	assert.Equal(t, Failed, skipVarUpstreamEv.Phase)
+	assert.ErrorContains(t, skipVarUpstreamEv.Err, `unsupported template var "${upstream-ref}"`)
 
 	skipParserEv, ok := byLinter["fakeskipparserruntime"]
 	require.True(t, ok)
-	assert.Equal(t, Skipped, skipParserEv.Phase)
-	assert.Contains(t, skipParserEv.Note, `parser runtime "python" unavailable`)
-	assert.Contains(t, skipParserEv.Note, "not found in resolved config")
+	assert.Equal(t, Failed, skipParserEv.Phase)
+	assert.ErrorContains(t, skipParserEv.Err, `parser runtime "python" unavailable`)
+	assert.ErrorContains(t, skipParserEv.Err, "not found in resolved config")
 
 	skipParserVarEv, ok := byLinter["fakeskipparservar"]
 	require.True(t, ok)
-	assert.Equal(t, Skipped, skipParserVarEv.Phase)
-	assert.Contains(t, skipParserVarEv.Note, `${target,}`)
-	assert.Contains(t, skipParserVarEv.Note, "in parser")
+	assert.Equal(t, Failed, skipParserVarEv.Phase)
+	assert.ErrorContains(t, skipParserVarEv.Err, `${target,}`)
+	assert.ErrorContains(t, skipParserVarEv.Err, "in parser")
 
 	skipParserTmpfileEv, ok := byLinter["fakeskipparsertmpfile"]
 	require.True(t, ok)
-	assert.Equal(t, Skipped, skipParserTmpfileEv.Phase)
-	assert.Contains(t, skipParserTmpfileEv.Note, "${tmpfile}")
-	assert.Contains(t, skipParserTmpfileEv.Note, "in parser")
+	assert.Equal(t, Failed, skipParserTmpfileEv.Phase)
+	assert.ErrorContains(t, skipParserTmpfileEv.Err, "${tmpfile}")
+	assert.ErrorContains(t, skipParserTmpfileEv.Err, "in parser")
 
 	skipRunFromEv, ok := byLinter["fakeskiprunfrom"]
 	require.True(t, ok)
-	assert.Equal(t, Skipped, skipRunFromEv.Phase)
-	assert.Contains(t, skipRunFromEv.Note, "run_from")
+	assert.Equal(t, Failed, skipRunFromEv.Phase)
+	assert.ErrorContains(t, skipRunFromEv.Err, "run_from")
 
 	skipSandboxEv, ok := byLinter["fakeskipsandbox"]
 	require.True(t, ok)
-	assert.Equal(t, Skipped, skipSandboxEv.Phase)
-	assert.Contains(t, skipSandboxEv.Note, "sandbox_type")
+	assert.Equal(t, Failed, skipSandboxEv.Phase)
+	assert.ErrorContains(t, skipSandboxEv.Err, "sandbox_type")
 
 	_, formatterOnlySeen := byLinter["fakeformatteronly"]
 	assert.False(t, formatterOnlySeen, "a linter with only Formatter commands must emit no event at all")
@@ -948,7 +948,7 @@ func TestRunOneInvocation_EmptyPathEnvHasNoCwdComponent(t *testing.T) {
 	repoRoot := t.TempDir()
 	cmd := config.Command{Name: "check", Run: "echo \"$PATH\"", Output: "pass_fail"}
 
-	out, stderr, exitCode, err := runOneInvocation(context.Background(), cmd, repoRoot, "", nil, "", "", nil, runlog.Event{}, "")
+	out, stderr, exitCode, err := runOneInvocation(context.Background(), cmd, repoRoot, "", nil, nil, "", "", nil, runlog.Event{}, "")
 	require.NoError(t, err)
 	assert.Equal(t, 0, exitCode)
 	assert.Empty(t, stderr)
@@ -966,7 +966,7 @@ func TestRunOneInvocation_MarkdownlintReadsStderr(t *testing.T) {
 
 	cmd := config.Command{Name: "lint", Run: "echo '[]' >&2", Output: "markdownlint"}
 
-	out, _, _, err := runOneInvocation(context.Background(), cmd, t.TempDir(), "", nil, "", "", nil, runlog.Event{}, "")
+	out, _, _, err := runOneInvocation(context.Background(), cmd, t.TempDir(), "", nil, nil, "", "", nil, runlog.Event{}, "")
 	require.NoError(t, err)
 	assert.Equal(t, "[]\n", out, "markdownlint --json reports on stderr")
 }
@@ -1079,8 +1079,8 @@ func TestRun_NewOutputFormatDispatch(t *testing.T) {
 
 // TestRun_RunFromAndSandbox covers v0.3.2's real engine wiring end to end: RunFrom resolution
 // (${target_directory}), SandboxType staging (copy_targets, expanded -- including expanded's
-// empty-RunFrom default to the target's own directory), the two combined (mirroring snyk's real
-// ${parent}+copy_targets), and a Batch: true command whose matched files span two different
+// empty-RunFrom default to the target's own directory), copy_targets run from repoRoot,
+// and a Batch: true command whose matched files span two different
 // resolved directories. Each fixture linter is scoped to its own dedicated FileType (a unique
 // extension) so that walking every fixture directory in one Run() call never lets one linter
 // accidentally match another's files.
@@ -1124,7 +1124,7 @@ func TestRun_RunFromAndSandbox(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(expDir, "a.exp"), []byte("x\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(expDir, "b.exp"), []byte("x\n"), 0o644))
 
-	// combo-linter (.combo): mirrors snyk (${parent} -> repoRoot, + copy_targets). resolvedDir is
+	// combo-linter (.combo): copy_targets with no RunFrom. resolvedDir is
 	// repoRoot, so the sandboxed copy must preserve the nested "combo/" prefix, not flatten it.
 	comboDir := filepath.Join(repoRoot, "combo")
 	require.NoError(t, os.MkdirAll(comboDir, 0o755))
@@ -1176,7 +1176,7 @@ func TestRun_RunFromAndSandbox(t *testing.T) {
 						Name: "combo-linter", Files: []string{"combo"}, Tools: []string{"faketool"},
 						Commands: []config.Command{{
 							Name: "lint", Run: "faketool pwdls ${target}", Output: "sarif",
-							RunFrom: "${parent}", SandboxType: "copy_targets",
+							SandboxType: "copy_targets",
 						}},
 					},
 					"batch-split-linter": {
@@ -1232,7 +1232,7 @@ func TestRun_RunFromAndSandbox(t *testing.T) {
 		assert.Contains(t, f.Message, "files=a.exp,b.exp")
 	}
 
-	// combo: ${parent} resolves to repoRoot, but copy_targets still sandboxes -- the sandbox's
+	// combo: no RunFrom means repoRoot, but copy_targets still sandboxes -- the sandbox's
 	// recursive listing must show the nested "combo/target.combo" path (not a flattened
 	// "target.combo"), and the finding's File must still come back repoRoot-relative.
 	comboEv := byLinter["combo-linter"]
@@ -2319,10 +2319,10 @@ func TestRun_ToolNoHealthChecks_Unaffected(t *testing.T) {
 	assert.ElementsMatch(t, []string{"pa", "pb"}, got)
 }
 
-// TestRun_InPlaceWithSandboxIsSkipped covers the new explicit skip: no real catalog formatter
+// TestRun_InPlaceWithSandboxFails covers the explicit refusal: no real catalog formatter
 // combines InPlace with SandboxType (a sandboxed write would be silently lost), so this project
 // rejects the combination outright rather than silently discarding a fix.
-func TestRun_InPlaceWithSandboxIsSkipped(t *testing.T) {
+func TestRun_InPlaceWithSandboxFails(t *testing.T) {
 	cfg := config.Config{
 		Lint: config.LintConfig{
 			Files: map[string]config.FileType{},
@@ -2349,8 +2349,8 @@ func TestRun_InPlaceWithSandboxIsSkipped(t *testing.T) {
 	for ev := range events {
 		got = ev
 	}
-	assert.Equal(t, Skipped, got.Phase)
-	assert.Contains(t, got.Note, "sandbox_type is unsupported")
+	assert.Equal(t, Failed, got.Phase)
+	assert.ErrorContains(t, got.Err, "sandbox_type is unsupported")
 }
 
 // TestRun_DisabledCommandIsSkipped covers Command.Enabled: false -- real catalog example: ruff's
@@ -3071,11 +3071,11 @@ func TestRun_StdinStdoutFormatter_SuccessCodesMismatchIsFailed(t *testing.T) {
 	assert.Equal(t, Failed, got.Phase)
 }
 
-// TestRun_StdinStdoutFormatterWithSandboxTypeIsSkipped: a stdin/stdout formatter never touches the
+// TestRun_StdinStdoutFormatterWithSandboxTypeFails: a stdin/stdout formatter never touches the
 // real file directly -- writing its own stdout into a sandbox copy would rewrite a file nobody
 // ever reads, silently discarding the result, so this combination is refused up front instead of
 // running and doing nothing (mirrors the pre-existing InPlace+SandboxType skip).
-func TestRun_StdinStdoutFormatterWithSandboxTypeIsSkipped(t *testing.T) {
+func TestRun_StdinStdoutFormatterWithSandboxTypeFails(t *testing.T) {
 	cfg := config.Config{
 		Lint: config.LintConfig{
 			Files: map[string]config.FileType{},
@@ -3102,8 +3102,8 @@ func TestRun_StdinStdoutFormatterWithSandboxTypeIsSkipped(t *testing.T) {
 	for ev := range events {
 		got = ev
 	}
-	assert.Equal(t, Skipped, got.Phase)
-	assert.Equal(t, "stdin/stdout formatter combined with sandbox_type is not supported (the declared sandbox would be silently ignored)", got.Note)
+	assert.Equal(t, Failed, got.Phase)
+	assert.ErrorContains(t, got.Err, "stdin/stdout formatter combined with sandbox_type is not supported (the declared sandbox would be silently ignored)")
 }
 
 // TestRun_StdinStdoutFormatter_EmptyOutputRefusesToWrite: a tool that exits 0 with no stdout at
@@ -3694,6 +3694,15 @@ func TestForwardInstall_TranslatesAndBalances(t *testing.T) {
 	got = nil
 	assert.EqualError(t, forwardInstall(evs, func(ev Event) { got = append(got, ev) }), "boom2")
 	assert.Empty(t, got, "no InstallDone for an item that never started")
+
+	// Announced by InstallPlanned, then installed by another process while this one waited.
+	evs = make(chan download.Event, 2)
+	evs <- download.Event{Ref: ref("waited"), Phase: download.Cached}
+	evs <- download.Event{Ref: ref("waited"), Phase: download.Cached}
+	close(evs)
+	got = nil
+	assert.Empty(t, forwardInstallAll(evs, func(ev Event) { got = append(got, ev) }, true))
+	assert.Equal(t, []Event{{Phase: InstallDone, Item: "tools/waited"}}, got)
 }
 
 func TestLogLinterEnd_IgnoresTheNewPhases(t *testing.T) {

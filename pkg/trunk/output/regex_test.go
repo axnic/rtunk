@@ -15,8 +15,8 @@ func TestParseFromRegex_Perlcritic(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, Finding{
 		Linter: "perlcritic", File: "lib/Foo.pm", Line: 12, Column: 3,
-		Severity: "", RuleID: "Perl::Critic::Policy::Foo", Message: "some violation",
-	}, got[0], "perlcritic's real parse_regex has no severity group at all -- Severity must stay empty, not default to anything")
+		Severity: "error", RuleID: "Perl::Critic::Policy::Foo", Message: "some violation",
+	}, got[0], "perlcritic's real parse_regex has no severity group at all: high, as in trunk")
 }
 
 func TestParseFromRegex_Yamllint(t *testing.T) {
@@ -39,8 +39,8 @@ func TestParseFromRegex_GitDiffCheck_NoColumnOrCodeGroup(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, Finding{
 		Linter: "git-diff-check", File: "foo.go", Line: 12, Column: 0,
-		Severity: "", RuleID: "", Message: " trailing whitespace.",
-	}, got[0], "no col/severity/code group in this pattern at all -- those Finding fields must stay zero-valued")
+		Severity: "error", RuleID: "", Message: " trailing whitespace.",
+	}, got[0], "no col/severity/code group in this pattern at all: zero-valued, except severity, high as in trunk")
 }
 
 func TestParseFromRegex_MultipleMatches(t *testing.T) {
@@ -62,6 +62,14 @@ func TestParseFromRegex_UnmappedGroupNameIsIgnoredNotAliased(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, 0, got[0].Column, `"column" is not "col" -- must stay unmapped, never guessed`)
+}
+
+func TestParseFromRegex_UnmatchedSeverityGroupIsHigh(t *testing.T) {
+	got, err := ParseFromRegex(`(?P<path>\S+):(?: \[(?P<severity>\w+)\])? (?P<message>.*)`, []byte("a.txt: bad\nb.txt: [info] meh\n"), "fake")
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, "error", got[0].Severity)
+	assert.Equal(t, "info", got[1].Severity)
 }
 
 func TestParseFromRegex_SeverityNormalization(t *testing.T) {

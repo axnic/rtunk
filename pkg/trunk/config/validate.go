@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -18,6 +19,21 @@ func (cfg *Config) Validate() error {
 	errs = append(errs, validateReferences(cfg)...)
 	errs = append(errs, validateIgnore(cfg.Lint.Ignore)...)
 	return errors.Join(errs...)
+}
+
+// CheckEnabled reports what a run would otherwise silently leave out: err for an enabled linter no
+// source defines, as in trunk, and warnings for such a runtime or action and for cfg.Warnings.
+func (cfg *Config) CheckEnabled() (warnings []string, err error) {
+	warnings = slices.Clone(cfg.Warnings)
+	// trunk builds its own trunk-* actions in and enables them by default: not a mistake.
+	actions := slices.DeleteFunc(slices.Clone(cfg.Actions.Enabled), func(e string) bool { return strings.HasPrefix(e, "trunk-") })
+	for _, e := range slices.Concat(
+		checkEnabled("runtime", cfg.Runtimes.Enabled, cfg.Runtimes.Definitions),
+		checkEnabled("action", actions, cfg.Actions.Definitions),
+	) {
+		warnings = append(warnings, e.Error())
+	}
+	return warnings, errors.Join(checkEnabled("lint", cfg.Lint.Enabled, cfg.Lint.Definitions)...)
 }
 
 // checkEnabled reports a *ReferenceError for every entry of enabled (a trunk.yaml `enabled:`
@@ -66,7 +82,7 @@ func validateReferences(cfg *Config) []error {
 				errs = append(errs, &ReferenceError{Category: "lint", Key: name, Field: "tools", Reference: toolName})
 			}
 		}
-		for _, fileName := range l.Files {
+		for _, fileName := range l.FileTypes() {
 			if _, ok := cfg.Lint.Files[fileName]; !ok {
 				errs = append(errs, &ReferenceError{Category: "lint", Key: name, Field: "files", Reference: fileName})
 			}

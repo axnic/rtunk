@@ -44,11 +44,11 @@ func MatchEntry(entries []config.DownloadEntry, goos, goarch, version string) (c
 		return config.DownloadEntry{}, "", "", false
 	}
 	for _, e := range entries {
-		osVal, ok := e.OS[osName]
+		osVal, ok := matchSpec(e.OS, osName)
 		if !ok {
 			continue
 		}
-		cpuVal, ok := e.CPU[cpuName]
+		cpuVal, ok := matchSpec(e.CPU, cpuName)
 		if !ok {
 			continue
 		}
@@ -58,6 +58,16 @@ func MatchEntry(entries []config.DownloadEntry, goos, goarch, version string) (c
 		return e, osVal, cpuVal, true
 	}
 	return config.DownloadEntry{}, "", "", false
+}
+
+// matchSpec returns spec's upstream name for host. An absent selector covers every host, under
+// trunk's own name for it.
+func matchSpec(spec config.OSSpec, host string) (string, bool) {
+	if len(spec) == 0 {
+		return host, true
+	}
+	val, ok := spec[host]
+	return val, ok
 }
 
 // VersionSatisfies reports whether version meets constraint, a DownloadEntry.Version or
