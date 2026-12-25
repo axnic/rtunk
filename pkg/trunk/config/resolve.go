@@ -179,7 +179,7 @@ func resolveMerged(file, cacheDir string) (cfg Config, err error) {
 	if err := overlayLinters(cfg.Lint.Definitions, tf.Lint.Definitions); err != nil {
 		return cfg, &ParseError{Path: file, Err: err}
 	}
-	addLinterTools(sourceDefs{Lint: cfg.Lint.Definitions, Tools: cfg.Tools})
+	addLinterTools(cfg.Lint.Definitions, cfg.Tools) // last: the tool is made from the overridden keys
 	if err := applyOptions(&cfg, tf.options); err != nil {
 		return cfg, &ParseError{Path: file, Err: err}
 	}
@@ -530,31 +530,30 @@ func parseSourceDir(dir string) (defs sourceDefs, dupErrs []error, err error) {
 			mergeKeyed(defs.Runtimes, pf.Runtimes.Definitions, func(r Runtime) string { return r.Type }, "runtime", &dupErrs)
 		}
 	}
-	addLinterTools(defs)
 	return defs, dupErrs, nil
 }
 
 // addLinterTools makes Tools list everything the engine must install and put on PATH for a
 // linter: its main_tool, and the tool it declares inline (download, or runtime and package).
-func addLinterTools(defs sourceDefs) {
-	for name, l := range defs.Lint {
-		if _, ok := defs.Tools[l.MainTool]; ok && !slices.Contains(l.Tools, l.MainTool) {
+func addLinterTools(linters map[string]Linter, tools map[string]Tool) {
+	for name, l := range linters {
+		if _, ok := tools[l.MainTool]; ok && !slices.Contains(l.Tools, l.MainTool) {
 			l.Tools = append([]string{l.MainTool}, l.Tools...)
-			defs.Lint[name] = l
+			linters[name] = l
 		}
 		packaged := l.Runtime != "" && l.Package != ""
 		if (l.Download == "" && !packaged) || len(l.Tools) > 0 {
 			continue
 		}
-		if _, ok := defs.Tools[name]; !ok {
+		if _, ok := tools[name]; !ok {
 			t := Tool{Name: name, Download: l.Download, Shims: []string{name}, KnownGoodVersion: l.KnownGoodVersion}
 			if l.Download == "" {
 				t.Runtime, t.Package, t.ExtraPackages, t.Shims = l.Runtime, l.Package, l.ExtraPackages, nil
 			}
-			defs.Tools[name] = t
+			tools[name] = t
 		}
 		l.Tools = []string{name}
-		defs.Lint[name] = l
+		linters[name] = l
 	}
 }
 
