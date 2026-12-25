@@ -121,6 +121,11 @@ download has one release per URL, so it takes the lower bound of the range: `>=1
 ones included (`>=1.2||^3` downloads `1.2`). Anything else (`<2`, `==1.*`) goes into the URL as
 written.
 
+When a plugin has several variants of a command for different tool versions, the lower bound of the
+range picks the variant too (`eslint@^8.0.0` runs the ESLint 8 one). The exception is a range starting
+with `>` or containing `||` on a tool installed by a package manager, which may install a later major
+version: the first variant declared, usually the newest, runs.
+
 `rtunk linters enable` and `rtunk actions enable` edit these lists for you; see [Managing
 Linters](Managing-Linters.md) and [Actions and Git Hooks](Actions-And-Git-Hooks.md).
 

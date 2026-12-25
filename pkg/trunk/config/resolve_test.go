@@ -261,6 +261,51 @@ func TestResolve_ProjectLinterWithItsOwnDownload(t *testing.T) {
 	assert.Contains(t, cfg.Downloads, "mylint")
 }
 
+// writePlugin writes a config whose only source holds plugin, and returns the config's path.
+func writePlugin(t *testing.T, plugin, cfg string) string {
+	t.Helper()
+	root := t.TempDir()
+	dir := filepath.Join(root, "p", "linters", "x")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte(plugin), 0o600))
+	file := filepath.Join(root, ".rtunk", "rtunk.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
+	require.NoError(t, os.WriteFile(file, []byte("plugins: {sources: [{id: p, local: p}]}\n"+cfg), 0o600))
+	return file
+}
+
+func TestResolve_ProjectOverridesAPluginLintersInlineTool(t *testing.T) {
+	file := writePlugin(t, `lint:
+  downloads: [{name: tl}]
+  definitions:
+    - {name: tl, download: tl, known_good_version: 1.0.0}
+    - {name: rl, runtime: node, package: rl, known_good_version: 1.0.0}
+`, `lint:
+  enabled: [tl, rl]
+  downloads: [{name: tl2}]
+  definitions:
+    - {name: tl, download: tl2, known_good_version: 2.0.0}
+    - {name: rl, package: rl-fork}
+`)
+	cfg, err := config.Resolve(file, t.TempDir())
+	require.NoError(t, err)
+	assert.Equal(t, config.Tool{Name: "tl", Download: "tl2", Shims: []string{"tl"}, KnownGoodVersion: "2.0.0"}, cfg.Tools["tl"])
+	assert.Equal(t, config.Tool{Name: "rl", Runtime: "node", Package: "rl-fork", KnownGoodVersion: "1.0.0"}, cfg.Tools["rl"])
+}
+
+func TestResolve_PinAppliesToAMainToolOfAnotherName(t *testing.T) {
+	plugin := `tools:
+  definitions: [{name: dotnet, known_good_version: 7.0.400}]
+lint:
+  definitions: [{name: dotnet-format, main_tool: dotnet}]
+`
+	for enabled, want := range map[string]string{"dotnet-format@8.0.100": "8.0.100", "dotnet-format": "7.0.400"} {
+		cfg, err := config.Resolve(writePlugin(t, plugin, "lint: {enabled: ["+enabled+"]}\n"), t.TempDir())
+		require.NoError(t, err)
+		assert.Equal(t, want, cfg.Tools["dotnet"].KnownGoodVersion, enabled)
+	}
+}
+
 func TestSourceNotFoundError_Hint(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".rtunk", "local-plugin"), 0o750))

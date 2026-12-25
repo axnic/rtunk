@@ -122,3 +122,41 @@ func TestRun_LinterEnvironment(t *testing.T) {
 	})
 	assert.Equal(t, []string{"bar hunter2 [] /plugins/bin:" + os.Getenv("PATH")}, got)
 }
+
+func TestRun_LinterEnvironment_ListCreatesCachedir(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "a.txt"), "x\n")
+
+	got := runLinter(t, dir, config.Linter{
+		Name: "g", Files: []string{"ALL"},
+		Environment: []config.EnvironmentEntry{{Name: "CACHE", List: []string{"${cachedir}"}}},
+		Commands:    []config.Command{echoCommand("lint", `"x:1:$(test -d "$CACHE" && echo there)"`)},
+	})
+	assert.Equal(t, []string{"there"}, got)
+}
+
+// The files a linter reports as checked are all of its files, not those of its last directory.
+func TestRun_RunFromParent_ReportsEveryFile(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o750))
+	want := []string{"a.txt", filepath.Join("sub", "b.txt"), filepath.Join("sub", "c.txt")}
+	for _, f := range want {
+		mustWrite(t, filepath.Join(dir, f), "x\n")
+	}
+	cfg := config.Config{Lint: config.LintConfig{CategoryConfig: config.CategoryConfig[config.Linter]{
+		Enabled: []string{"g"},
+		Definitions: map[string]config.Linter{"g": {Name: "g", Files: []string{"ALL"}, Commands: []config.Command{
+			{Name: "lint", Run: "true ${target}", Output: "pass_fail", Batch: true, RunFrom: "${parent}"},
+		}}},
+	}}}
+	events, err := Run(t.Context(), Env{Cfg: cfg, RepoRoot: dir, CacheDir: t.TempDir(), Concurrency: 1}, nil, notFormatter)
+	require.NoError(t, err)
+	var got []string
+	for ev := range events {
+		require.NoError(t, ev.Err)
+		if ev.Phase == Done {
+			got = ev.Files
+		}
+	}
+	assert.ElementsMatch(t, want, got)
+}

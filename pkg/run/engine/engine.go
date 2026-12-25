@@ -490,12 +490,11 @@ func buildJobs(ctx context.Context, cfg config.Config, root, cacheDir, repoRoot,
 		}
 
 		for _, dir := range sortedKeys(groups) {
-			relFiles := groups[dir]
-			targets := relFiles
+			targets := groups[dir]
 			if cmd.Target == "${parent}" {
 				// Tools like golangci-lint must see a whole package: handed a lone file they
 				// compile it without its siblings and report bogus "undefined:" errors.
-				targets = parentDirs(relFiles)
+				targets = parentDirs(targets)
 			}
 			var batches [][]string
 			if !cmd.Stdin && (cmd.Batch || !strings.Contains(cmd.Run, "${target}")) {
@@ -589,7 +588,9 @@ func linterEnv(cfg config.Config, root, repoRoot string, linter config.Linter) (
 	if rt, ok := cfg.Runtimes.Definitions[runtimeID]; ok {
 		subst["runtime"] = download.InstallDir(root, "runtimes", runtimeID, download.ResolveVersion(cfg.Runtimes.Enabled, runtimeID, rt.KnownGoodVersion))
 	}
-	if slices.ContainsFunc(linter.Environment, func(e config.EnvironmentEntry) bool { return strings.Contains(e.Value, "cachedir}") }) {
+	if slices.ContainsFunc(linter.Environment, func(e config.EnvironmentEntry) bool {
+		return strings.Contains(e.Value+strings.Join(e.List, ""), "cachedir}")
+	}) {
 		if err := os.MkdirAll(subst["cachedir"], 0o750); err != nil {
 			return nil, nil, err
 		}
@@ -1776,10 +1777,10 @@ func gatingToolVersion(cfg config.Config, linter config.Linter) string {
 		return ""
 	}
 	version := download.ResolveVersion(cfg.Lint.Enabled, id, tool.KnownGoodVersion)
-	if tool.Download != "" {
-		// What a download installs for a range. A package manager picks its own version, which
-		// stays unparsed here so that the newest command variant applies.
-		return download.LowerBound(version)
+	if tool.Download == "" && (strings.HasPrefix(version, ">") || strings.Contains(version, "||")) {
+		// A package manager may install a later major version than the lower bound of such a range:
+		// it stays unparsed, so that the newest command variant applies.
+		return version
 	}
-	return version
+	return download.LowerBound(version)
 }

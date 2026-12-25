@@ -48,10 +48,11 @@ type sourceDefs struct {
 // Bumped again for Linter.Download and lint.downloads.
 // Bumped again for Command.Files, then for Linter.Runtime/Package/ExtraPackages.
 // Bumped again for Command.Stdin, then for Linter.Environment.
+// Bumped again when a linter's inline tool stopped being made here (see addLinterTools).
 // loadSourceCache rejects a version mismatch as a decode failure; fetchGitSource already treats
 // any decode failure as "drop and regenerate" (see git.go), so this one check is the whole fix --
 // no new code path.
-const cacheSchemaVersion = 11
+const cacheSchemaVersion = 12
 
 // cacheEnvelope is what actually lives on disk: sourceDefs plus the schema version it was written
 // under.
