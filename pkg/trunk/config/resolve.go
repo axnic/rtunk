@@ -134,7 +134,13 @@ func resolveMerged(file, cacheDir string) (cfg Config, err error) {
 			}
 			dir := filepath.Join(root, src.Local)
 			if info, statErr := os.Stat(dir); statErr != nil || !info.IsDir() {
-				return cfg, &SourceNotFoundError{SourceID: src.ID, Path: dir}
+				notFound := &SourceNotFoundError{SourceID: src.ID, Path: dir}
+				// The config-relative spelling is the common mistake: name the one that works.
+				beside := filepath.Join(filepath.Dir(file), src.Local)
+				if info, statErr := os.Stat(beside); statErr == nil && info.IsDir() {
+					notFound.Hint = filepath.Join(filepath.Base(filepath.Dir(file)), src.Local)
+				}
+				return cfg, notFound
 			}
 			if err := mergePluginRepo(&cfg, dir, &errs); err != nil {
 				return cfg, err
