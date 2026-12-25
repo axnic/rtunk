@@ -111,19 +111,18 @@ func copySandboxFile(sandboxDir, src, dst string) error {
 
 // RemapFindings rewrites every finding's File from a path relative to base (the resolved RunFrom
 // directory a command actually ran against -- real or, when sandboxed, mirrored) back to a path
-// relative to repoRoot, the report's established contract. A no-op whenever base == repoRoot
-// (every command that doesn't use RunFrom/SandboxType today), so it is safe to call
-// unconditionally for every job.
+// relative to repoRoot, the report's established contract. An absolute File (taplo reports those) is
+// made relative too, unless it is outside repoRoot.
 func RemapFindings(findings []output.Finding, base, repoRoot string) {
-	if base == repoRoot {
-		return
-	}
 	for i, f := range findings {
 		abs := f.File
 		if !filepath.IsAbs(abs) {
+			if base == repoRoot {
+				continue
+			}
 			abs = filepath.Join(base, f.File)
 		}
-		if rel, err := filepath.Rel(repoRoot, abs); err == nil {
+		if rel, err := filepath.Rel(repoRoot, abs); err == nil && (filepath.IsLocal(rel) || !filepath.IsAbs(f.File)) {
 			findings[i].File = rel
 		}
 	}

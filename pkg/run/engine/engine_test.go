@@ -100,7 +100,7 @@ func main() {
 	case "taplofake":
 		// A real taplo codespan_reporting diagnostic block (shape captured in parse_test.go's
 		// TestParseTaplo), referencing the actual target file this invocation was given.
-		fmt.Print("error: invalid TOML\n  ┌─ " + args[1] + ":2:8\n  │\n2 │ name = \"test\n  │        ^ unexpected token\n")
+		fmt.Fprint(os.Stderr, "error: invalid TOML\n  ┌─ " + args[1] + ":2:8\n  │\n2 │ name = \"test\n  │        ^ unexpected token\n")
 	case "emptyjson":
 		// Prints nothing: stands in for a clean run (or an OS-gated command variant) that
 		// produces genuinely empty stdout on a JSON-shaped Output format.

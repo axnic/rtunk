@@ -1527,11 +1527,11 @@ func runOneInvocation(ctx context.Context, cmd config.Command, workDir, pathEnv 
 	return out, stderr.String(), code, nil
 }
 
-// outputSource names the stream a command's output is parsed from. markdownlint --json writes
-// its report to stderr and its plugin definition (trunk's own parser is built in) never says so,
-// so stdout would be empty and every file would look clean.
+// outputSource names the stream a command's output is parsed from. markdownlint --json and taplo
+// lint write their report to stderr and their plugin definitions (trunk's own parsers are built in)
+// never say so, so stdout would be empty and every file would look clean.
 func outputSource(cmd config.Command) string {
-	if cmd.Output == "markdownlint" {
+	if cmd.Output == "markdownlint" || cmd.Output == "taplo" {
 		return cmp.Or(cmd.ReadOutputFrom, "stderr")
 	}
 	return cmp.Or(cmd.ReadOutputFrom, "stdout")
