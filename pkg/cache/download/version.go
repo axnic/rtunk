@@ -10,6 +10,7 @@ import (
 // of that syntax) if present, else fallback (the definition's KnownGoodVersion). The pin is
 // returned as written, so a package manager resolves a range itself; see LowerBound.
 func ResolveVersion(enabled []string, id, fallback string) string {
+	id, _, _ = strings.Cut(id, "+") // a tool with its own packages (config's applyOptions)
 	for _, e := range enabled {
 		entryID, version, hasVersion := strings.Cut(e, "@")
 		if entryID == id && hasVersion {

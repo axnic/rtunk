@@ -96,8 +96,19 @@ A config file has six top-level sections. A missing section decodes to its zero 
 
 An `enabled:` entry is either a bare id (`golangci-lint2`) or `id@version` (`golangci-lint2@2.13.2`)
 to pin which version of that id's downloads get resolved; the `@version` suffix is stripped before
-checking that the id exists. Version pinning does not choose among a linter's several `commands:`
-variants; nothing in the config file does that.
+checking that the id exists.
+
+A `lint.enabled` entry also has a map form, as in trunk: `commands` runs only the listed commands of
+the linter (one its plugin leaves off by default included), and `packages` installs extra packages,
+written `name@version`, next to the linter's own.
+
+```yaml
+lint:
+  enabled:
+    - ruff@0.14.3: { commands: [format] }
+    - eslint@8.57.0:
+        packages: [eslint-plugin-react@7.37.5]
+```
 
 The version may be a range (`prettier@^3.0.0`). A tool installed by a package manager (npm, pip,
 gem, cargo, composer, go) gets it as written, so it must be a range that manager understands. A
