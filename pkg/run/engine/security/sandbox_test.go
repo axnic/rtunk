@@ -147,3 +147,13 @@ func TestCopySandboxFile_SymlinkedTargetCopiesContentNotLinkItself(t *testing.T)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0), info.Mode()&os.ModeSymlink, "the staged copy itself must not be a symlink")
 }
+
+func TestRemapFindings_AbsolutePathAtRepoRoot(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(filepath.Dir(root), "elsewhere.toml")
+	findings := []output.Finding{{File: filepath.Join(root, "sub", "a.toml")}, {File: "b.toml"}, {File: outside}}
+	RemapFindings(findings, root, root)
+	assert.Equal(t, filepath.Join("sub", "a.toml"), findings[0].File)
+	assert.Equal(t, "b.toml", findings[1].File)
+	assert.Equal(t, outside, findings[2].File)
+}
