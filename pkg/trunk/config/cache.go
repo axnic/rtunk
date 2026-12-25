@@ -45,10 +45,11 @@ type sourceDefs struct {
 // kept running on single files (bogus "undefined:" errors) even after target: ${parent} was
 // supported. Bumped again for Download.Executable: a stale cache decodes every recipe-level
 // `executable: true` (shfmt) as false, so raw-binary downloads kept failing as archives.
+// Bumped again for Linter.Download and lint.downloads.
 // loadSourceCache rejects a version mismatch as a decode failure; fetchGitSource already treats
 // any decode failure as "drop and regenerate" (see git.go), so this one check is the whole fix --
 // no new code path.
-const cacheSchemaVersion = 6
+const cacheSchemaVersion = 7
 
 // cacheEnvelope is what actually lives on disk: sourceDefs plus the schema version it was written
 // under.

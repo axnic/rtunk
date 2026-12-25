@@ -57,6 +57,7 @@ type pluginFile struct {
 	} `yaml:"tools"`
 	Lint struct {
 		Definitions    []Linter        `yaml:"definitions"`
+		Downloads      []Download      `yaml:"downloads"`
 		CommentFormats []CommentFormat `yaml:"comment_formats"`
 		Files          []FileType      `yaml:"files"`
 	} `yaml:"lint"`
@@ -331,13 +332,30 @@ func parseSourceDir(dir string) (defs sourceDefs, dupErrs []error, err error) {
 			}
 
 			mergeKeyed(defs.Downloads, pf.Downloads, func(d Download) string { return d.Name }, "download", &dupErrs)
+			mergeKeyed(defs.Downloads, pf.Lint.Downloads, func(d Download) string { return d.Name }, "download", &dupErrs)
 			mergeKeyed(defs.Tools, pf.Tools.Definitions, func(t Tool) string { return t.Name }, "tool", &dupErrs)
 			mergeKeyed(defs.Lint, pf.Lint.Definitions, func(l Linter) string { return l.Name }, "lint", &dupErrs)
 			mergeKeyed(defs.Actions, pf.Actions.Definitions, func(a Action) string { return a.ID }, "action", &dupErrs)
 			mergeKeyed(defs.Runtimes, pf.Runtimes.Definitions, func(r Runtime) string { return r.Type }, "runtime", &dupErrs)
 		}
 	}
+	addLinterTools(defs)
 	return defs, dupErrs, nil
+}
+
+// addLinterTools gives every linter that downloads its binary itself the tool the engine
+// installs and puts on PATH.
+func addLinterTools(defs sourceDefs) {
+	for name, l := range defs.Lint {
+		if l.Download == "" || len(l.Tools) > 0 {
+			continue
+		}
+		if _, ok := defs.Tools[name]; !ok {
+			defs.Tools[name] = Tool{Name: name, Download: l.Download, Shims: []string{name}, KnownGoodVersion: l.KnownGoodVersion}
+		}
+		l.Tools = []string{name}
+		defs.Lint[name] = l
+	}
 }
 
 // setSourceRoot stamps root onto every Linter defs.Lint holds -- root is where ${plugin} should
