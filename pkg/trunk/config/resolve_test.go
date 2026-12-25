@@ -172,6 +172,16 @@ func TestResolve_LocalSource_StampsActionSourceDirAndRoot(t *testing.T) {
 	assert.Equal(t, absRepo, a.SourceRoot)
 }
 
+func TestSourceNotFoundError_Hint(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, ".rtunk", "local-plugin"), 0o750))
+	file := filepath.Join(root, ".rtunk", "rtunk.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("plugins:\n  sources:\n    - id: x\n      local: local-plugin\n"), 0o600))
+
+	_, err := config.Resolve(file, t.TempDir())
+	assert.ErrorContains(t, err, `did you mean ".rtunk/local-plugin"?`)
+}
+
 // TestResolve_LocalSource_ResolvedFromRepoRoot: with the config in .trunk/, `local:` is relative to
 // the repo root, not to .trunk/ (issue #62).
 func TestResolve_LocalSource_ResolvedFromRepoRoot(t *testing.T) {

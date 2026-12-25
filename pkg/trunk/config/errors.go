@@ -30,10 +30,15 @@ func (e *ParseError) Unwrap() error { return e.Err }
 type SourceNotFoundError struct {
 	SourceID string
 	Path     string
+	Hint     string // the local: value that would resolve, when known
 }
 
 func (e *SourceNotFoundError) Error() string {
-	return fmt.Sprintf("config: plugin source %q: local path %s does not exist", e.SourceID, e.Path)
+	msg := fmt.Sprintf("config: plugin source %q: local path %s does not exist", e.SourceID, e.Path)
+	if e.Hint != "" {
+		msg += fmt.Sprintf(" (local: is relative to the repository root, did you mean %q?)", e.Hint)
+	}
+	return msg
 }
 
 // InvalidSourceError reports that a plugins.sources entry has neither `local:` nor `uri:` set, so
