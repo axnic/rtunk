@@ -59,6 +59,16 @@ With explicit path(s) (`rtunk check .`), every file under the path is processed:
 Default-to-changed-files is rtunk's performance lever: the common case checks a handful of files,
 not the whole repository.
 
+A command declared `batch: true` gets all of its selected files in one process, so that cross-file
+checks (pylint's `duplicate-code`) see all of them. It is split into several processes only when:
+
+- it is `trufflehog`, which crashes on a long file list: at most 200 files per process;
+- the command line would not fit the OS limit (128 KiB on Linux, where rtunk hands it to `sh -c` as
+  one string; 768 KiB on macOS).
+
+A split linter does not see across processes: a cross-file finding can be missed, and a finding about
+the project as a whole can be reported once per process.
+
 ### Configuration validation
 
 `check` and `fmt` validate the resolved, enabled configuration before running anything:

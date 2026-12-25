@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -104,8 +105,11 @@ var supportedOutputFormats = map[string]bool{
 	"rewrite": true, "shfmt": true,
 }
 
-// maxBatchFiles caps the files handed to one invocation of a Batch command.
-const maxBatchFiles = 200
+// trufflehogMaxFiles caps one trufflehog invocation: it segfaults from about 500 files. No other
+// linter is capped by count, since a cross-file check only sees what one process is handed.
+//
+// shortcut: matched by linter name, make it a definition key if another linter needs a cap.
+const trufflehogMaxFiles = 200
 
 // job is one command invocation queued for a worker: one batch (all matched files, for a Batch
 // command; one file otherwise) of one linter's one command, with that linter's tool shims already
@@ -472,9 +476,7 @@ func buildJobs(ctx context.Context, cfg config.Config, root, cacheDir, repoRoot,
 				// per resolved directory is what such a command can actually tell apart.
 				batches = [][]string{targets}
 				if strings.Contains(cmd.Run, "${target}") {
-					// ponytail: fixed cap, make it per-linter if one needs more. Every file at once
-					// segfaults trufflehog from ~500 and passes Linux's 128 KiB per-argument limit.
-					batches = slices.Collect(slices.Chunk(targets, maxBatchFiles))
+					batches = splitBatch(name, cmd, targets)
 				}
 			} else {
 				for _, f := range targets {
@@ -490,6 +492,43 @@ func buildJobs(ctx context.Context, cfg config.Config, root, cacheDir, repoRoot,
 		}
 	}
 	return jobs
+}
+
+// splitBatch is the one batch of targets, unless it cannot run as one: trufflehog's file cap, or a
+// command line over the OS limit.
+func splitBatch(linterName string, cmd config.Command, targets []string) [][]string {
+	// Linux caps the one string handed to `sh -c` at 128 KiB (MAX_ARG_STRLEN). macOS has no such
+	// cap, only 1 MiB for all arguments and the environment together.
+	limit := 128 << 10
+	if runtime.GOOS == "darwin" {
+		limit = 768 << 10
+	}
+	// The parser substitutes the same ${target} into its own command line.
+	templates := []string{cmd.Run}
+	if cmd.Parser != nil {
+		templates = append(templates, cmd.Parser.Run)
+	}
+	budget := limit
+	for _, t := range templates {
+		// 8 KiB spare for what ${plugin}, ${cwd} and ${tmpfile} expand to.
+		budget = min(budget, (limit-8<<10-len(t))/max(1, strings.Count(t, "${target}")))
+	}
+	maxFiles := len(targets)
+	if linterName == "trufflehog" {
+		maxFiles = trufflehogMaxFiles
+	}
+
+	var batches [][]string
+	start, size := 0, 0
+	for i, f := range targets {
+		n := len(download.QuoteOne(f)) + 1 // the separating space
+		if i > start && (size+n > budget || i-start == maxFiles) {
+			batches = append(batches, targets[start:i])
+			start, size = i, 0
+		}
+		size += n
+	}
+	return append(batches, targets[start:])
 }
 
 // parentDirs maps files (relative to one resolved directory) to their sorted, deduplicated
