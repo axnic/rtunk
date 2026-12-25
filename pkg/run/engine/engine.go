@@ -1444,6 +1444,22 @@ func baseEnv() []string {
 	return env
 }
 
+// unquoteTarget drops the double quotes a template puts around ${target} (real catalog example:
+// buildifier). The substituted names are already quoted one by one, so keeping the outer pair would
+// pass them all as one argument. Inside single quotes the pair belongs to an inner shell and stays.
+func unquoteTarget(run string) string {
+	parts := strings.Split(run, `"${target}"`)
+	out := parts[0]
+	for _, p := range parts[1:] {
+		if strings.Count(out, "'")%2 == 0 {
+			out += "${target}" + p
+		} else {
+			out += `"${target}"` + p
+		}
+	}
+	return out
+}
+
 // runOneInvocation substitutes ${target}/${tmpfile}/${plugin}/${cwd} into cmd.Run and executes it
 // through a shell (a Command.Run string is a shell command line referencing its tool(s) by bare
 // name, not a path), with pathEnv prefixed onto PATH (verbatim PATH when pathEnv is empty -- a
@@ -1474,7 +1490,7 @@ func runOneInvocation(ctx context.Context, cmd config.Command, workDir, pathEnv 
 	run := strings.NewReplacer(
 		"${target}", target, "${tmpfile}", tmpfile,
 		"${plugin}", download.QuoteOne(pluginDir), "${cwd}", download.QuoteOne(cwdDir),
-	).Replace(cmd.Run)
+	).Replace(unquoteTarget(cmd.Run))
 
 	c := exec.CommandContext(ctx, "sh", "-c", run)
 	c.Dir = workDir
@@ -1555,7 +1571,7 @@ func runParser(ctx context.Context, parser *config.Parser, workDir, parserPathEn
 	run := strings.NewReplacer(
 		"${target}", target, "${plugin}", download.QuoteOne(pluginDir), "${cwd}", download.QuoteOne(cwdDir),
 		"${exit_code}", strconv.Itoa(exitCode),
-	).Replace(parser.Run)
+	).Replace(unquoteTarget(parser.Run))
 
 	c := exec.CommandContext(ctx, "sh", "-c", run)
 	c.Dir = workDir

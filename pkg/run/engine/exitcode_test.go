@@ -61,7 +61,7 @@ func TestRun_ExitCodeOutsideDeclaredCodesIsFailed(t *testing.T) {
 		"not a declared error":     {config.Command{Run: crash, Output: "regex", ErrorCodes: []int{2}}, Done},
 	} {
 		t.Run(name, func(t *testing.T) {
-			tc.cmd.ParseRegex = `(?P<path>[^:]+):(?P<line>\d+):(?P<message>.*)`
+			tc.cmd.ParseRegex = `(?P<path>[^:\n]+):(?P<line>\d+):(?P<message>.*)`
 			got := runShell(t, tc.cmd, map[string]string{"a.txt": "x\n"})
 			assert.Equal(t, tc.want, got.Phase)
 			if tc.want == Failed {
@@ -69,4 +69,33 @@ func TestRun_ExitCodeOutsideDeclaredCodesIsFailed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRun_QuotedTarget: buildifier's plugin writes "${target}" in quotes; each file must still
+// arrive as its own argument, under its real name.
+func TestRun_QuotedTarget(t *testing.T) {
+	files := map[string]string{"a.txt": "BAD\n", "b c.txt": "BAD\n", "d'e.txt": "BAD\n"}
+	for name, cmd := range map[string]config.Command{
+		"batch":         {Run: `grep -Hn BAD "${target}"`, Batch: true},
+		"single":        {Run: `grep -Hn BAD "${target}"`},
+		"unquoted":      {Run: `grep -Hn BAD ${target}`, Batch: true},
+		"nested quotes": {Run: `sh -c 'grep -Hn BAD "$@"' x "${target}"`, Batch: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd.Output, cmd.SuccessCodes = "regex", []int{0, 1}
+			cmd.ParseRegex = `(?P<path>[^:\n]+):(?P<line>\d+):(?P<message>.*)`
+			got := runShell(t, cmd, files)
+			require.Equal(t, Done, got.Phase, "%v", got.Err)
+			var seen []string
+			for _, f := range got.Findings {
+				seen = append(seen, f.File)
+			}
+			assert.ElementsMatch(t, []string{"a.txt", "b c.txt", "d'e.txt"}, seen)
+		})
+	}
+}
+
+func TestUnquoteTarget(t *testing.T) {
+	assert.Equal(t, `x ${target} -o "${tmpfile}"`, unquoteTarget(`x "${target}" -o "${tmpfile}"`))
+	assert.Equal(t, `sh -c 'x "${target}"'`, unquoteTarget(`sh -c 'x "${target}"'`), "inside single quotes the double quotes belong to the inner shell")
 }
