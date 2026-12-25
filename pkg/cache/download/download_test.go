@@ -837,3 +837,37 @@ func TestDownload_RawBinary_RecipeLevelExecutable(t *testing.T) {
 	}
 	assert.True(t, done)
 }
+
+// A range in a pin has no URL of its own: the download is its lower bound.
+func TestDownload_RangePinFetchesItsLowerBound(t *testing.T) {
+	archive := tarGzBytes(t, "tool-1.2.0", "shellcheck", "#!/bin/sh\n")
+	var requested string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested = r.URL.Path
+		_, _ = w.Write(archive)
+	}))
+	defer srv.Close()
+
+	cfg := config.Config{
+		Downloads: map[string]config.Download{
+			"shellcheck": {Downloads: []config.DownloadEntry{{
+				OS:  config.OSSpec{"linux": "linux", "macos": "macos", "windows": "windows"},
+				CPU: config.OSSpec{"x86_64": "x86_64", "arm_64": "arm_64"},
+				URL: srv.URL + "/${version}.tar.gz", StripComponents: 1,
+			}}},
+		},
+		Runtimes: config.CategoryConfig[config.Runtime]{
+			Enabled: []string{"shellcheck@^1.2.0"},
+			Definitions: map[string]config.Runtime{
+				"shellcheck": {Type: "shellcheck", Download: "shellcheck", Shims: []string{"shellcheck"}},
+			},
+		},
+	}
+
+	events, err := download.Download(cfg, t.TempDir(), "/repo", download.Ref{Category: "runtimes", ID: "shellcheck"})
+	require.NoError(t, err)
+	for ev := range events {
+		require.NoError(t, ev.Err, "event: %+v", ev)
+	}
+	assert.Equal(t, "/1.2.0.tar.gz", requested)
+}

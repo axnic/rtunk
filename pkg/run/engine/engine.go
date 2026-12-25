@@ -1663,5 +1663,11 @@ func gatingToolVersion(cfg config.Config, linter config.Linter) string {
 	if !ok {
 		return ""
 	}
-	return download.ResolveVersion(cfg.Lint.Enabled, id, tool.KnownGoodVersion)
+	version := download.ResolveVersion(cfg.Lint.Enabled, id, tool.KnownGoodVersion)
+	if tool.Download != "" {
+		// What a download installs for a range. A package manager picks its own version, which
+		// stays unparsed here so that the newest command variant applies.
+		return download.LowerBound(version)
+	}
+	return version
 }

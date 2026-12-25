@@ -60,8 +60,11 @@ func installGoPackage(runtimeInstallDir, pkgInstallDir, pkg, version string, ext
 	installOne := func(name, ver string) error {
 		// Go module versions are "v"-prefixed; trunk.yaml pins aren't (see pkg/renovate's
 		// runtimeDatasources["go"].ExtractVersion, which strips it back off for Renovate).
-		if ver != "" && ver[0] >= '0' && ver[0] <= '9' {
-			ver = "v" + ver
+		// The same goes for the version inside a comparison query such as ">=1.2.3".
+		number := strings.TrimLeft(ver, "<>= ")
+		if op := ver[:len(ver)-len(number)]; number != "" && number[0] >= '0' && number[0] <= '9' &&
+			(op == "" || strings.ContainsAny(op, "<>")) {
+			ver = strings.TrimSpace(op) + "v" + number
 		}
 		//nolint:gosec // goBin is rtunk's own installed toolchain; pkg/version come from the pinned plugin catalog
 		cmd := exec.Command(goBin, "install", name+"@"+ver)
