@@ -7,6 +7,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -92,13 +93,17 @@ func resolveConfig(configPath, cacheDir string, all bool) (config.Config, error)
 	return config.Resolve(configPath, cacheDir)
 }
 
-// checkDeprecations hard-refuses cfg if it enables a legacy-shaped linter (entry #8), else prints
+// checkDeprecations hard-refuses cfg if it enables an undefined (see CheckEnabled) or legacy-shaped
+// linter (entry #8), and prints every CheckEnabled warning. It also prints
 // a warning to stderr for every enabled linter/command carrying a deprecated: message (entry #9).
 // Called by check/fmt's Run right after resolveConfig, "before any execution starts" -- read-only
 // inspection commands (config print, linters list) call resolveConfig directly and skip this, so a
 // broken configuration can still be inspected in order to fix it.
 func checkDeprecations(cfg config.Config, stderr io.Writer) error {
-	warnings, err := cfg.CheckDeprecations()
+	warnings, err := cfg.CheckEnabled()
+	deprecations, depErr := cfg.CheckDeprecations()
+	warnings = append(warnings, deprecations...)
+	err = errors.Join(err, depErr)
 	for _, w := range warnings {
 		_, _ = fmt.Fprintln(stderr, "rtunk: warning:", w)
 	}

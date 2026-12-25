@@ -695,3 +695,30 @@ func TestValidFixTargets(t *testing.T) {
 	assert.Equal(t, realFile, got[0].File)
 	assert.Equal(t, realFile, got[1].File)
 }
+
+func TestCheckCmd_ReportsConfigMistakes(t *testing.T) {
+	const defs = "lint:\n  definitions:\n    - name: g\n  "
+
+	t.Run("unknown linter is an error", func(t *testing.T) {
+		path := writeScratchTrunkYAML(t, defs+"enabled: [g, nope@1.0]\n")
+		for _, cmd := range []string{"check", "fmt"} {
+			_, _, err := run2(t, "--config", path, cmd, filepath.Dir(path))
+			require.ErrorContains(t, err, "nope", cmd)
+		}
+	})
+	t.Run("the rest warns", func(t *testing.T) {
+		path := writeScratchTrunkYAML(t, "bogus_key: 1\nruntimes: {enabled: [cobol@1]}\n"+defs+"enabled: [g]\n  disabled: [g]\n  threshold: []\n")
+		_, stderr, err := run2(t, "--config", path, "check", filepath.Dir(path))
+		require.NoError(t, err)
+		assert.Contains(t, stderr, `trunk.yaml:1: key "bogus_key" is not supported and has no effect`)
+		assert.Contains(t, stderr, `key "threshold" is not supported and has no effect`)
+		assert.Contains(t, stderr, "g is both enabled and disabled, it stays disabled")
+		assert.Contains(t, stderr, "cobol")
+	})
+	t.Run("a valid config is silent", func(t *testing.T) {
+		path := writeScratchTrunkYAML(t, "version: 0.1\ncli: {version: 1.25.0}\nplugins: {sources: []}\nactions: {enabled: [trunk-upgrade-available]}\n"+defs+"enabled:\n    - g: {}\n")
+		_, stderr, err := run2(t, "--config", path, "check", filepath.Dir(path))
+		require.NoError(t, err)
+		assert.NotContains(t, stderr, "warning")
+	})
+}

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -50,6 +52,7 @@ type trunkFile struct {
 		Disabled []string `yaml:"disabled"`
 	} `yaml:"actions"`
 
+	warnings                  []string
 	options                   map[string]linterOptions // by bare id, of the lint.enabled entries that have some
 	enabledFrom, disabledFrom map[string]string        // see LintConfig; filled by readLayered
 }
@@ -122,6 +125,7 @@ func resolveMerged(file, cacheDir string) (cfg Config, err error) {
 		return cfg, err
 	}
 	cfg.Version = tf.Version
+	cfg.Warnings = tf.warnings
 	cfg.CLI.Version = tf.CLI.Version
 	cfg.Runtimes.Enabled = tf.Runtimes.Enabled
 	cfg.Lint.Enabled = tf.Lint.Enabled
@@ -239,7 +243,34 @@ func readTrunkFile(path string) (trunkFile, error) {
 			return tf, &ParseError{Path: path, Err: err}
 		}
 	}
+	tf.warnings = fileWarnings(filepath.Base(path), data, tf)
 	return tf, nil
+}
+
+// unknownKeyRE matches yaml.v3's KnownFields error for one key.
+var unknownKeyRE = regexp.MustCompile(`^line (\d+): field (.+) not found in type`)
+
+// fileWarnings lists what one config file says that has no effect: keys rtunk does not read
+// (misspelled, or a trunk section it does not support) and linters it both enables and disables.
+func fileWarnings(name string, data []byte, tf trunkFile) []string {
+	var out []string
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	var typeErr *yaml.TypeError
+	if err := dec.Decode(&trunkFile{}); errors.As(err, &typeErr) {
+		for _, e := range typeErr.Errors {
+			if m := unknownKeyRE.FindStringSubmatch(e); m != nil {
+				out = append(out, fmt.Sprintf("%s:%s: key %q is not supported and has no effect", name, m[1], m[2]))
+			}
+		}
+	}
+	off := enabledIDs(tf.Lint.Disabled)
+	for _, e := range tf.Lint.Enabled {
+		if _, ok := off[bareID(e)]; ok {
+			out = append(out, fmt.Sprintf("%s: %s is both enabled and disabled, it stays disabled", name, bareID(e)))
+		}
+	}
+	return out
 }
 
 // linterOptions is what the map form of a lint.enabled entry sets
@@ -375,6 +406,7 @@ func bareID(entry string) string {
 // merge applies an override file: its scalars replace the base's when set, its plugin sources
 // merge by id, and its lists add to the base's (see mergeEnabled).
 func (tf *trunkFile) merge(o trunkFile) {
+	tf.warnings = append(tf.warnings, o.warnings...)
 	tf.Version = cmp.Or(o.Version, tf.Version)
 	tf.CLI.Version = cmp.Or(o.CLI.Version, tf.CLI.Version)
 	for _, src := range o.Plugins.Sources {

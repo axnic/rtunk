@@ -12,6 +12,10 @@ type Config struct {
 		Sources map[string]PluginSource
 	}
 
+	// Warnings are the mistakes found while reading the config files that did not stop Resolve,
+	// such as a key rtunk does not read. Not printed.
+	Warnings []string `yaml:"-" json:"-"`
+
 	// Environments are global env var groups contributed by a plugin repo's own root
 	// plugin.yaml `environments:` — not trunk.yaml-enableable, always in effect, and never
 	// trimmed by filterEnabled (unlike Runtimes/Lint/Actions.Definitions).
