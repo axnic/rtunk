@@ -490,12 +490,11 @@ func buildJobs(ctx context.Context, cfg config.Config, root, cacheDir, repoRoot,
 		}
 
 		for _, dir := range sortedKeys(groups) {
-			relFiles := groups[dir]
-			targets := relFiles
+			targets := groups[dir]
 			if cmd.Target == "${parent}" {
 				// Tools like golangci-lint must see a whole package: handed a lone file they
 				// compile it without its siblings and report bogus "undefined:" errors.
-				targets = parentDirs(relFiles)
+				targets = parentDirs(targets)
 			}
 			var batches [][]string
 			if !cmd.Stdin && (cmd.Batch || !strings.Contains(cmd.Run, "${target}")) {
