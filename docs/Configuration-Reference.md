@@ -49,6 +49,7 @@ over it, the last one winning. They are meant for per-developer settings and sta
 | `plugins.sources`                                     | Merged by `id`: the override's source replaces the same id, a new id is added.                                                                                                         |
 | `lint.enabled`, `runtimes.enabled`, `actions.enabled` | Lists add up, one entry per bare id (the part before `@`). An id already present keeps its position but takes the later entry, so an override can re-pin a version (`yamllint@1.0.0`). |
 | `lint.disabled`                                       | Removes these linters from the effective enabled list, whichever file enabled them. Lists from several files are concatenated.                                                         |
+| `lint.definitions`                                    | Applied in file order, each entry over the previous ones (see [`lint.definitions`](#lintdefinitions)).                                                                                 |
 | `actions.disabled`                                    | Lists from several files are concatenated (the key has no other effect, see [`actions.disabled`](#actionsdisabled)).                                                                   |
 
 ```yaml
@@ -89,6 +90,7 @@ A config file has six top-level sections. A missing section decodes to its zero 
 | `lint.enabled`     | list of string | `[]`    | Linter ids (optionally `id@version`) to activate.                                                                                                  |
 | `lint.disabled`    | list of string | `[]`    | Linter ids to switch off, any `@version` ignored; removes them from the effective enabled list. See [Local override files](#local-override-files). |
 | `lint.ignore`      | list of rule   | `[]`    | Paths to keep out of the named linters' file sets. See [below](#lintignore).                                                                       |
+| `lint.definitions` | list of linter | `[]`    | Changes to the plugin sources' linter definitions. See [below](#lintdefinitions).                                                                  |
 | `actions.enabled`  | list of string | `[]`    | Action ids (optionally `id@version`) to activate.                                                                                                  |
 | `actions.disabled` | list of string | `[]`    | Action ids `rtunk actions disable` records as turned off. See [below](#actionsdisabled).                                                           |
 
@@ -154,6 +156,47 @@ plugin source's own `plugin.yaml` may declare, such as trunk's defaults for lock
 An ignored file is left out of that linter's file set, so it does not count toward `Checked N
 files` unless another linter still checks it; the count of every file no rule touches is unchanged.
 `rtunk linters list` counts files per linter without applying `lint.ignore`.
+
+### `lint.definitions`
+
+Each entry names a linter (`name`) and overrides its plugin definition. Only the keys the entry sets
+change, and `commands` are matched by `name`: a known name overrides that command's keys, a new one
+adds a command.
+
+```yaml
+lint:
+  definitions:
+    - name: shfmt
+      commands:
+        - name: format
+          run: shfmt -w ${target} # still a batched, in-place formatter, as the plugin says
+```
+
+A new linter that is a single downloaded binary names its recipe in `download:`. The recipe can come
+from a plugin source or from `lint.downloads` (or top-level `downloads`) here, which also replaces a
+plugin's recipe of the same name. The download is installed at the linter's `@version` pin, else its
+`known_good_version`.
+
+```yaml
+lint:
+  enabled: [mylint@1.2.3]
+  downloads:
+    - name: mylint
+      downloads:
+        - url: https://example.com/mylint/${version}/mylint-${os}-${cpu}.tar.gz
+  definitions:
+    - name: mylint
+      files: [ALL]
+      download: mylint
+      commands:
+        - name: lint
+          output: pass_fail
+          run: mylint ${target}
+          success_codes: [0, 1]
+```
+
+`tools.definitions` and `actions.definitions` are not read from the config file, only from plugin
+sources.
 
 ### `actions.disabled`
 

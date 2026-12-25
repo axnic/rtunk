@@ -35,8 +35,12 @@ type trunkFile struct {
 		Enabled  []string     `yaml:"enabled"`
 		Disabled []string     `yaml:"disabled"` // dropped from Enabled by readLayered, whichever file enabled them
 		Ignore   []IgnoreRule `yaml:"ignore"`
+		// Definitions stay raw nodes: overlayLinters must tell a key left out from a zero value.
+		Definitions []yaml.Node `yaml:"definitions"`
+		Downloads   []Download  `yaml:"downloads"`
 	} `yaml:"lint"`
-	Actions struct {
+	Downloads []Download `yaml:"downloads"`
+	Actions   struct {
 		Enabled  []string `yaml:"enabled"`
 		Disabled []string `yaml:"disabled"`
 	} `yaml:"actions"`
@@ -158,7 +162,57 @@ func resolveMerged(file, cacheDir string) (cfg Config, err error) {
 		}
 	}
 
+	// The project's own recipes replace a plugin's of the same name.
+	for _, d := range slices.Concat(tf.Downloads, tf.Lint.Downloads) {
+		cfg.Downloads[d.Name] = d
+	}
+	if err := overlayLinters(cfg.Lint.Definitions, tf.Lint.Definitions); err != nil {
+		return cfg, &ParseError{Path: file, Err: err}
+	}
+	addLinterTools(sourceDefs{Lint: cfg.Lint.Definitions, Tools: cfg.Tools})
+
 	return cfg, errors.Join(errs...)
+}
+
+// overlayLinters applies the project's own lint.definitions over the plugins': only the keys an
+// entry sets change, and its commands are matched by name (an unknown name adds a command).
+func overlayLinters(defs map[string]Linter, nodes []yaml.Node) error {
+	for i := range nodes {
+		var over struct {
+			Name     string      `yaml:"name"`
+			Commands []yaml.Node `yaml:"commands"`
+		}
+		if err := nodes[i].Decode(&over); err != nil {
+			return err
+		}
+		l := defs[over.Name]
+		cmds := slices.Clone(l.Commands)
+		if err := nodes[i].Decode(&l); err != nil {
+			return err
+		}
+		for j := range over.Commands {
+			var c Command
+			if err := over.Commands[j].Decode(&c); err != nil {
+				return err
+			}
+			found := false
+			for k := range cmds { // every same-named command: a plugin may have one per platform
+				if cmds[k].Name != c.Name {
+					continue
+				}
+				found = true
+				if err := over.Commands[j].Decode(&cmds[k]); err != nil {
+					return err
+				}
+			}
+			if !found {
+				cmds = append(cmds, c)
+			}
+		}
+		l.Commands = cmds
+		defs[over.Name] = l
+	}
+	return nil
 }
 
 func readTrunkFile(path string) (trunkFile, error) {
@@ -236,6 +290,9 @@ func (tf *trunkFile) merge(o trunkFile) {
 	tf.Lint.Enabled = mergeEnabled(tf.Lint.Enabled, o.Lint.Enabled)
 	tf.Lint.Disabled = append(tf.Lint.Disabled, o.Lint.Disabled...)
 	tf.Lint.Ignore = append(tf.Lint.Ignore, o.Lint.Ignore...)
+	tf.Lint.Definitions = append(tf.Lint.Definitions, o.Lint.Definitions...)
+	tf.Lint.Downloads = append(tf.Lint.Downloads, o.Lint.Downloads...)
+	tf.Downloads = append(tf.Downloads, o.Downloads...)
 	tf.Actions.Enabled = mergeEnabled(tf.Actions.Enabled, o.Actions.Enabled)
 	tf.Actions.Disabled = append(tf.Actions.Disabled, o.Actions.Disabled...)
 }
