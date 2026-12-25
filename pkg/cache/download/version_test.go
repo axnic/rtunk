@@ -36,3 +36,7 @@ func TestResolveVersion_RangeResolvesToItsLowerBound(t *testing.T) {
 		assert.Equal(t, want, download.ResolveVersion([]string{"rust@" + pin}, "rust", "1.0.0"), pin)
 	}
 }
+
+func TestResolveVersion_ToolWithPackagesUsesTheLinterPin(t *testing.T) {
+	assert.Equal(t, "8.57.0", download.ResolveVersion([]string{"eslint@8.57.0"}, "eslint+0a1b2c3d", "8.10.0"))
+}

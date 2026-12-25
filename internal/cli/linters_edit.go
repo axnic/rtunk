@@ -54,8 +54,14 @@ func editEnabled(cli *CLI, category string, edit func([]string) []string) error 
 
 	existing := make([]string, len(enabledNode.Content))
 	hadAnnotations := false
+	withOptions := map[string]*yaml.Node{} // map-form entries (`- id: {packages: [...]}`), by bare id
 	for i, n := range enabledNode.Content {
 		existing[i] = n.Value
+		if n.Kind == yaml.MappingNode && len(n.Content) > 0 {
+			existing[i] = n.Content[0].Value
+			id, _, _ := cutVersion(existing[i])
+			withOptions[id] = n
+		}
 		if strings.HasPrefix(strings.TrimSpace(n.HeadComment), "# renovate:") {
 			hadAnnotations = true
 		}
@@ -73,6 +79,12 @@ func editEnabled(cli *CLI, category string, edit func([]string) []string) error 
 
 	enabledNode.Content = make([]*yaml.Node, len(updated))
 	for i, v := range updated {
+		id, _, _ := cutVersion(v)
+		if n, ok := withOptions[id]; ok {
+			n.Content[0].Value = v
+			enabledNode.Content[i] = n
+			continue
+		}
 		node := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v}
 		if hadAnnotations && category == "lint" {
 			bareID, _, pinned := cutVersion(v)

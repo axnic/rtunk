@@ -6,6 +6,7 @@ import "strings"
 // enabled: entry (`id@version`, matching pkg/trunk/config's own enabledIDs/checkEnabled parsing
 // of that syntax) if present, else fallback (the definition's KnownGoodVersion).
 func ResolveVersion(enabled []string, id, fallback string) string {
+	id, _, _ = strings.Cut(id, "+") // a tool with its own packages (config's applyOptions)
 	for _, e := range enabled {
 		entryID, version, hasVersion := strings.Cut(e, "@")
 		if entryID == id && hasVersion {
