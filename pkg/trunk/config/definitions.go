@@ -245,10 +245,13 @@ type Command struct {
 	SandboxType    string   `yaml:"sandbox_type,omitempty"`
 	RunFrom        string   `yaml:"run_from,omitempty"`
 	Target         string   `yaml:"target,omitempty"`
-	ParseRegex     string   `yaml:"parse_regex,omitempty"`
-	Version        string   `yaml:"version,omitempty"`
-	InPlace        bool     `yaml:"in_place,omitempty"`
-	Formatter      bool     `yaml:"formatter,omitempty"`
+	// Stdin sends each file's content to the command on stdin, one file per invocation. A formatter
+	// that is not InPlace always gets it, whatever this says.
+	Stdin      bool   `yaml:"stdin,omitempty"`
+	ParseRegex string `yaml:"parse_regex,omitempty"`
+	Version    string `yaml:"version,omitempty"`
+	InPlace    bool   `yaml:"in_place,omitempty"`
+	Formatter  bool   `yaml:"formatter,omitempty"`
 	// FixPrompt/FixVerb are a fix command's own short human-readable label and action verb (real
 	// catalog example: linters/dart/plugin.yaml's fix command, in_place without formatter --
 	// exactly the non-formatter fix shape entry #1 models), meant for an interactive "apply this

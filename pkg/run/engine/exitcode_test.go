@@ -99,3 +99,25 @@ func TestUnquoteTarget(t *testing.T) {
 	assert.Equal(t, `x ${target} -o "${tmpfile}"`, unquoteTarget(`x "${target}" -o "${tmpfile}"`))
 	assert.Equal(t, `sh -c 'x "${target}"'`, unquoteTarget(`sh -c 'x "${target}"'`), "inside single quotes the double quotes belong to the inner shell")
 }
+
+// TestRun_StdinCommand: with stdin: true each file is one invocation that reads the file on stdin,
+// even when Run has no ${target} or asks for batching.
+func TestRun_StdinCommand(t *testing.T) {
+	for name, cmd := range map[string]config.Command{
+		"no target": {Run: `echo "x:1:$(cat)"`},
+		"target":    {Run: `cat ${target} >/dev/null; echo "x:1:$(cat)"`},
+		"batch":     {Run: `echo "x:1:$(cat)"`, Batch: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd.Stdin, cmd.Output, cmd.SuccessCodes = true, "regex", []int{0}
+			cmd.ParseRegex = `(?P<path>[^:\n]+):(?P<line>\d+):(?P<message>.*)`
+			got := runShell(t, cmd, map[string]string{"a.txt": "one\n", "sub/b.txt": "two\n"})
+			require.Equal(t, Done, got.Phase, "%v", got.Err)
+			var seen []string
+			for _, f := range got.Findings {
+				seen = append(seen, f.Message)
+			}
+			assert.ElementsMatch(t, []string{"one", "two"}, seen)
+		})
+	}
+}

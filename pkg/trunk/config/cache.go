@@ -47,10 +47,11 @@ type sourceDefs struct {
 // `executable: true` (shfmt) as false, so raw-binary downloads kept failing as archives.
 // Bumped again for Linter.Download and lint.downloads.
 // Bumped again for Command.Files, then for Linter.Runtime/Package/ExtraPackages.
+// Bumped again for Command.Stdin.
 // loadSourceCache rejects a version mismatch as a decode failure; fetchGitSource already treats
 // any decode failure as "drop and regenerate" (see git.go), so this one check is the whole fix --
 // no new code path.
-const cacheSchemaVersion = 9
+const cacheSchemaVersion = 10
 
 // cacheEnvelope is what actually lives on disk: sourceDefs plus the schema version it was written
 // under.
