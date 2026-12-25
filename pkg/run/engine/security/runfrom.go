@@ -21,12 +21,9 @@ var runFromWithRegexRE = regexp.MustCompile(`^\$\{root_or_parent_with_regex\((.+
 // (e.g. "${compile_command}", a bare literal like "apps") -- the caller treats that as Skipped.
 func ResolveRunFrom(runFrom, target, repoRoot string, directConfigs []string) (dir string, ok bool) {
 	switch runFrom {
-	case "", "${parent}":
-		// rtunk has no nested-workspace model (one trunk.yaml resolves to one flat config), so
-		// "the parent workspace" ${parent} most plausibly refers to degenerates to repoRoot --
-		// see the design spec's reasoning. This is also already today's default.
+	case "":
 		return repoRoot, true
-	case "${target_directory}":
+	case "${parent}", "${target_directory}":
 		return filepath.Dir(target), true
 	case "${root_or_parent_with_any_config}":
 		return walkUpFor(filepath.Dir(target), repoRoot, func(candidate string) bool {

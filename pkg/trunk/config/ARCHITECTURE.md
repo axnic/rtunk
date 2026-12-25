@@ -263,7 +263,7 @@ Fields:
 - `batch: true` — the linter can take multiple files in one invocation.
 - `read_output_from: tmp_file|stderr` — where to collect output when it isn't stdout.
 - `sandbox_type: copy_targets|expanded` — how target files are staged before running.
-- `run_from: ${parent}` — working directory override.
+- `run_from: ${parent}` — working directory override; `${parent}` is the directory of the checked file.
 - `version` — gates this command to a tool version range, so the same linter id invokes
   differently depending on the resolved version. eslint has two `lint` commands this way: one
   `version: ">=9.0.0"` (flat config: `eslint.config.js/mjs/cjs`), one `version: "<=8.57.0"`
