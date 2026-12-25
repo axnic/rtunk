@@ -567,7 +567,7 @@ func buildLintersList(cfg config.Config, repoRoot string, files []string) listin
 				n++
 			}
 		}
-		item := listItem{ID: name, Files: &n, Description: linter.Description, label: countLabel(n, linter.Files)}
+		item := listItem{ID: name, Files: &n, Description: linter.Description, label: countLabel(n, linter.FileTypes())}
 		if version, ok := pinned[name]; ok {
 			item.Version = version
 			if item.EnabledBy = cfg.Lint.EnabledFrom[name]; item.EnabledBy != "" {
