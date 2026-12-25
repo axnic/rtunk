@@ -25,7 +25,7 @@ func filterEnabled(cfg *Config) {
 		for _, t := range l.Tools {
 			toolIDs[t] = struct{}{}
 		}
-		for _, f := range l.Files {
+		for _, f := range l.FileTypes() {
 			fileIDs[f] = struct{}{}
 		}
 	}

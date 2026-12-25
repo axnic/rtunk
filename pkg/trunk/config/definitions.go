@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -194,23 +195,53 @@ type Linter struct {
 	SourceRoot string `yaml:"-" json:"-"`
 }
 
+// FileTypes is every file type a command of l that is not disabled runs on: the command's own
+// Files, else l.Files.
+func (l Linter) FileTypes() []string {
+	if !slices.ContainsFunc(l.Commands, func(c Command) bool { return len(c.Files) > 0 }) {
+		return l.Files
+	}
+	var out []string
+	for _, c := range l.Commands {
+		if c.Enabled != nil && !*c.Enabled {
+			continue
+		}
+		for _, f := range c.FileTypes(l) {
+			if !slices.Contains(out, f) {
+				out = append(out, f)
+			}
+		}
+	}
+	return out
+}
+
+// FileTypes is the file types c runs on as a command of l.
+func (c Command) FileTypes(l Linter) []string {
+	if len(c.Files) > 0 {
+		return c.Files
+	}
+	return l.Files
+}
+
 // Command is one invocation of a Linter (ARCHITECTURE.md `commands[]`): a checker command by
 // default, or a formatter when InPlace+Formatter are set.
 type Command struct {
-	Name           string `yaml:"name"`
-	Run            string `yaml:"run"`
-	Output         string `yaml:"output,omitempty"`
-	SuccessCodes   []int  `yaml:"success_codes,omitempty"`
-	ErrorCodes     []int  `yaml:"error_codes,omitempty"`
-	Batch          bool   `yaml:"batch,omitempty"`
-	ReadOutputFrom string `yaml:"read_output_from,omitempty"`
-	SandboxType    string `yaml:"sandbox_type,omitempty"`
-	RunFrom        string `yaml:"run_from,omitempty"`
-	Target         string `yaml:"target,omitempty"`
-	ParseRegex     string `yaml:"parse_regex,omitempty"`
-	Version        string `yaml:"version,omitempty"`
-	InPlace        bool   `yaml:"in_place,omitempty"`
-	Formatter      bool   `yaml:"formatter,omitempty"`
+	Name string `yaml:"name"`
+	Run  string `yaml:"run"`
+	// Files replaces the linter's own Files for this command (real catalog example: ruff).
+	Files          []string `yaml:"files,omitempty"`
+	Output         string   `yaml:"output,omitempty"`
+	SuccessCodes   []int    `yaml:"success_codes,omitempty"`
+	ErrorCodes     []int    `yaml:"error_codes,omitempty"`
+	Batch          bool     `yaml:"batch,omitempty"`
+	ReadOutputFrom string   `yaml:"read_output_from,omitempty"`
+	SandboxType    string   `yaml:"sandbox_type,omitempty"`
+	RunFrom        string   `yaml:"run_from,omitempty"`
+	Target         string   `yaml:"target,omitempty"`
+	ParseRegex     string   `yaml:"parse_regex,omitempty"`
+	Version        string   `yaml:"version,omitempty"`
+	InPlace        bool     `yaml:"in_place,omitempty"`
+	Formatter      bool     `yaml:"formatter,omitempty"`
 	// FixPrompt/FixVerb are a fix command's own short human-readable label and action verb (real
 	// catalog example: linters/dart/plugin.yaml's fix command, in_place without formatter --
 	// exactly the non-formatter fix shape entry #1 models), meant for an interactive "apply this

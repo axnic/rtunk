@@ -66,7 +66,7 @@ func validateReferences(cfg *Config) []error {
 				errs = append(errs, &ReferenceError{Category: "lint", Key: name, Field: "tools", Reference: toolName})
 			}
 		}
-		for _, fileName := range l.Files {
+		for _, fileName := range l.FileTypes() {
 			if _, ok := cfg.Lint.Files[fileName]; !ok {
 				errs = append(errs, &ReferenceError{Category: "lint", Key: name, Field: "files", Reference: fileName})
 			}

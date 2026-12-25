@@ -372,10 +372,20 @@ func buildJobs(ctx context.Context, cfg config.Config, root, cacheDir, repoRoot,
 	versions := toolVersions(cfg, linter.Tools)
 	emit := func(ev Event) { events <- ev }
 	parserPathEnvByRuntime := map[string]string{}
+	hasCommandFiles := slices.ContainsFunc(linter.Commands, func(c config.Command) bool { return len(c.Files) > 0 })
 
 	for _, cmd := range selectApplicableCommands(cfg, linter) {
 		if !include(cmd) {
 			continue
+		}
+		files := files
+		if hasCommandFiles {
+			files = slices.DeleteFunc(slices.Clone(files), func(f string) bool {
+				return !matchesAny(cfg.Lint.Files, cmd.FileTypes(linter), f)
+			})
+			if len(files) == 0 {
+				continue
+			}
 		}
 		if cmd.Enabled != nil && !*cmd.Enabled {
 			events <- Event{Linter: name, Phase: Skipped, Note: "disabled by its own plugin source", Files: relFiles}
