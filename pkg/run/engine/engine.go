@@ -1777,10 +1777,10 @@ func gatingToolVersion(cfg config.Config, linter config.Linter) string {
 		return ""
 	}
 	version := download.ResolveVersion(cfg.Lint.Enabled, id, tool.KnownGoodVersion)
-	if tool.Download != "" {
-		// What a download installs for a range. A package manager picks its own version, which
-		// stays unparsed here so that the newest command variant applies.
-		return download.LowerBound(version)
+	if tool.Download == "" && (strings.HasPrefix(version, ">") || strings.Contains(version, "||")) {
+		// A package manager may install a later major version than the lower bound of such a range:
+		// it stays unparsed, so that the newest command variant applies.
+		return version
 	}
-	return version
+	return download.LowerBound(version)
 }
