@@ -486,7 +486,7 @@ func buildJobs(ctx context.Context, cfg config.Config, root, cacheDir, repoRoot,
 				targets = parentDirs(relFiles)
 			}
 			var batches [][]string
-			if cmd.Batch || !strings.Contains(cmd.Run, "${target}") {
+			if !cmd.Stdin && (cmd.Batch || !strings.Contains(cmd.Run, "${target}")) {
 				// A Run string with no ${target} placeholder can't distinguish between files --
 				// running it once per matched file (Batch: false's default) would just repeat
 				// the exact same invocation N times, reporting the exact same findings N times
@@ -820,9 +820,18 @@ func runBatch(ctx context.Context, j job, repoRoot string, inPlaceMu *sync.Mutex
 		beforeHashes = hashFiles(workDir, j.batch)
 	}
 
+	var stdin string
+	if j.cmd.Stdin {
+		data, err := os.ReadFile(filepath.Join(workDir, j.batch[0])) // buildJobs never batches a stdin command
+		if err != nil {
+			return nil, nil, err
+		}
+		stdin = string(data)
+	}
+
 	readFrom := outputSource(j.cmd)
 	inv := runlog.Event{T: runlog.KindInvocation, ID: id, Linter: j.linterName, ToolVersions: j.toolVersions, Sandbox: sandboxType}
-	out, stderr, exitCode, err := runOneInvocation(ctx, j.cmd, workDir, j.pathEnv, j.batch, pluginDir, cwdDir, log, inv, "")
+	out, stderr, exitCode, err := runOneInvocation(ctx, j.cmd, workDir, j.pathEnv, j.batch, pluginDir, cwdDir, log, inv, stdin)
 	if err != nil {
 		return nil, nil, err
 	}
