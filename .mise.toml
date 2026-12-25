@@ -130,4 +130,9 @@ awk -v total="$total" -v floor="$COVERAGE_FLOOR" 'BEGIN { if (total + 0 < floor 
 description = "Local gate run before a release (lint, commit messages and dependency audit excluded)"
 # Explicit order, not `depends` (which would run the tasks in parallel): ci:test writes the profile
 # that ci:coverage reads.
-run = [{ task = "ci:lint" }, { task = "ci:build" }, { task = "ci:test" }, { task = "ci:coverage" }]
+run = [
+  { task = "ci:lint" },
+  { task = "ci:build" },
+  { task = "ci:test" },
+  { task = "ci:coverage" },
+]

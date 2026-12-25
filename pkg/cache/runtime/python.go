@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/axnic/rtunk/pkg/cache/install"
 )
@@ -44,7 +45,11 @@ func installPythonPackage(runtimeInstallDir, pkgInstallDir, pkg, version string,
 	)
 	installOne := func(name, ver string) error {
 		spec := name
-		if ver != "" {
+		switch {
+		case ver == "":
+		case strings.HasPrefix(ver, "==") || strings.ContainsAny(ver[:1], "<>!~"):
+			spec = name + ver // a range, already in pip's own syntax
+		default:
 			spec = name + "==" + ver
 		}
 		cmd := exec.Command(pip, "install", "--prefix", tmpDir, spec)

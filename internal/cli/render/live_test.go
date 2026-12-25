@@ -44,6 +44,13 @@ func TestBrailleBarSubSteps(t *testing.T) {
 	assert.Equal(t, "[==  ]", asciiBar(1, 2, 6))
 }
 
+func TestUVBar(t *testing.T) {
+	assert.Equal(t, "--  ", uvBar(1, 2, 4, false), "without color the rest is blank")
+	assert.Equal(t, "\x1b[32m--\x1b[0m\x1b[2m--\x1b[0m", uvBar(1, 2, 4, true))
+	assert.Equal(t, "    ", uvBar(0, 0, 4, false), "total 0")
+	assert.Equal(t, "----", uvBar(9, 3, 4, false), "clamped at full")
+}
+
 func TestHeader(t *testing.T) {
 	s := liveOf(Check, plan("a", 31, false))
 	for i := 0; i < 12; i++ {
@@ -51,12 +58,15 @@ func TestHeader(t *testing.T) {
 	}
 	f := s.frame(60, 10, t0, false)
 	require.NotEmpty(t, f)
-	assert.Equal(t, "Checking   39% "+strings.Repeat("⣿", 12)+strings.Repeat("\u2800", 19)+" 12/31 · 3.2s", f[0])
+	assert.Equal(t, "Checking   "+uvBar(12, 31, headerCells, false)+" 12/31 · 3.2s", f[0])
 
-	fmtBar := strings.Repeat("\u2800", 59-14-2-utf8.RuneCountInString("0/4 · 3.2s"))
-	assert.Equal(t, "Formatting  0% "+fmtBar+" 0/4 · 3.2s",
-		liveOf(Fmt, plan("a", 4, false)).frame(60, 10, t0, false)[0], "Formatting verb, 0%")
-	assert.Equal(t, "Formatting  0% "+fmtBar+" 0/4 · 3.2s",
+	s.color = true
+	assert.Contains(t, s.frame(60, 10, t0, false)[0], "12/31 · 3.2s", "escape codes are not truncated away")
+
+	blank := strings.Repeat(" ", headerCells)
+	assert.Equal(t, "Formatting "+blank+" 0/4 · 3.2s",
+		liveOf(Fmt, plan("a", 4, false)).frame(60, 10, t0, false)[0], "Formatting verb")
+	assert.Equal(t, "Formatting "+blank+" 0/4 · 3.2s",
 		liveOf(FmtCheck, plan("a", 4, false)).frame(60, 10, t0, false)[0])
 
 	done := liveOf(Check, plan("a", 2, false), running("a", "f"), jobDone("a", "f"), running("a", "g"))
@@ -70,7 +80,7 @@ func TestHeaderNarrowDropsTheBar(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		s.apply(jobDone("a", "f"))
 	}
-	assert.Equal(t, "Checking   39% 12/31 · 3.2s", s.frame(39, 10, t0, false)[0])
+	assert.Equal(t, "Checking   12/31 · 3.2s", s.frame(39, 10, t0, false)[0])
 	long := s.frame(10, 10, t0, false)[0]
 	assert.LessOrEqual(t, utf8.RuneCountInString(long), 9, "truncated to width-1")
 }
@@ -85,7 +95,7 @@ func TestPerFileLinterTree(t *testing.T) {
 	}
 	f := s.frame(80, 10, t0, false)
 	assert.Equal(t, []string{
-		"Checking   15% " + brailleBar(7, 47, 80-1-14-2-utf8.RuneCountInString("7/47 · 3.2s")) + " 7/47 · 3.2s",
+		"Checking   " + uvBar(7, 47, headerCells, false) + " 7/47 · 3.2s",
 		"  markdownlint  ⣶\u2800\u2800\u2800\u2800 7/47",
 		"    ⠋ docs/a.md",
 		"    ⠋ docs/b.md",
@@ -211,7 +221,7 @@ func TestASCIIFrame(t *testing.T) {
 		engine.Event{Phase: engine.InstallPlanned, Total: 1},
 		engine.Event{Phase: engine.InstallStart, Item: "tools/x", BytesTotal: -1})
 	f := s.frame(60, 10, t0, true)
-	assert.Regexp(t, `^Installing {2}0% \[ +\] 0/3 - 3\.2s$`, f[0])
+	assert.Regexp(t, `^Installing +0/3 - 3\.2s$`, f[0])
 	assert.Equal(t, "  l  [     ] 0/2", f[1])
 	assert.Equal(t, "    | a.go", f[2])
 	assert.Equal(t, "v x  |", f[3])

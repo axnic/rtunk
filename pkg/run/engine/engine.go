@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -103,6 +104,12 @@ var supportedOutputFormats = map[string]bool{
 	// by ErrorCodes; the caller learns what changed via Event.ChangedFiles instead.
 	"rewrite": true, "shfmt": true,
 }
+
+// trufflehogMaxFiles caps one trufflehog invocation: it segfaults from about 500 files. No other
+// linter is capped by count, since a cross-file check only sees what one process is handed.
+//
+// shortcut: matched by linter name, make it a definition key if another linter needs a cap.
+const trufflehogMaxFiles = 200
 
 // job is one command invocation queued for a worker: one batch (all matched files, for a Batch
 // command; one file otherwise) of one linter's one command, with that linter's tool shims already
@@ -468,6 +475,9 @@ func buildJobs(ctx context.Context, cfg config.Config, root, cacheDir, repoRoot,
 				// (real catalog examples: tflint's and brakeman's first commands). One invocation
 				// per resolved directory is what such a command can actually tell apart.
 				batches = [][]string{targets}
+				if strings.Contains(cmd.Run, "${target}") {
+					batches = splitBatch(name, cmd, targets)
+				}
 			} else {
 				for _, f := range targets {
 					batches = append(batches, []string{f})
@@ -482,6 +492,48 @@ func buildJobs(ctx context.Context, cfg config.Config, root, cacheDir, repoRoot,
 		}
 	}
 	return jobs
+}
+
+// maxCommandLine is how long the string handed to `sh -c` may be. Linux caps one argument at
+// 128 KiB (MAX_ARG_STRLEN). macOS has no such cap, only 1 MiB for all arguments, their pointers and
+// the environment together, so half of it is left for the last two.
+func maxCommandLine() int {
+	if runtime.GOOS == "darwin" {
+		return 512 << 10
+	}
+	return 128 << 10
+}
+
+// splitBatch is the one batch of targets, unless it cannot run as one: trufflehog's file cap, or a
+// command line over the OS limit.
+func splitBatch(linterName string, cmd config.Command, targets []string) [][]string {
+	limit := maxCommandLine()
+	// The parser substitutes the same ${target} into its own command line.
+	templates := []string{cmd.Run}
+	if cmd.Parser != nil {
+		templates = append(templates, cmd.Parser.Run)
+	}
+	budget := limit
+	for _, t := range templates {
+		// 8 KiB spare for what ${plugin}, ${cwd} and ${tmpfile} expand to.
+		budget = min(budget, (limit-8<<10-len(t))/max(1, strings.Count(t, "${target}")))
+	}
+	maxFiles := len(targets)
+	if linterName == "trufflehog" {
+		maxFiles = trufflehogMaxFiles
+	}
+
+	var batches [][]string
+	start, size := 0, 0
+	for i, f := range targets {
+		n := len(download.QuoteOne(f)) + 1 // the separating space
+		if i > start && (size+n > budget || i-start == maxFiles) {
+			batches = append(batches, targets[start:i])
+			start, size = i, 0
+		}
+		size += n
+	}
+	return append(batches, targets[start:])
 }
 
 // parentDirs maps files (relative to one resolved directory) to their sorted, deduplicated
@@ -1616,5 +1668,11 @@ func gatingToolVersion(cfg config.Config, linter config.Linter) string {
 	if !ok {
 		return ""
 	}
-	return download.ResolveVersion(cfg.Lint.Enabled, id, tool.KnownGoodVersion)
+	version := download.ResolveVersion(cfg.Lint.Enabled, id, tool.KnownGoodVersion)
+	if tool.Download != "" {
+		// What a download installs for a range. A package manager picks its own version, which
+		// stays unparsed here so that the newest command variant applies.
+		return download.LowerBound(version)
+	}
+	return version
 }

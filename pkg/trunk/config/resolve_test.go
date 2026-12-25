@@ -172,6 +172,105 @@ func TestResolve_LocalSource_StampsActionSourceDirAndRoot(t *testing.T) {
 	assert.Equal(t, absRepo, a.SourceRoot)
 }
 
+func TestResolve_LinterDownloadBecomesATool(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, body string) {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	}
+	write(filepath.Join(root, "p", "linters", "oxipng", "plugin.yaml"), `lint:
+  downloads:
+    - name: oxipng
+      downloads: [{url: "https://example.invalid/oxipng"}]
+  definitions:
+    - name: oxipng
+      download: oxipng
+      known_good_version: 9.1.5
+`)
+	file := filepath.Join(root, ".rtunk", "rtunk.yaml")
+	write(file, "plugins:\n  sources:\n    - id: p\n      local: p\nlint:\n  enabled: [oxipng@10.2.0]\n")
+
+	cfg, err := config.Resolve(file, t.TempDir())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"oxipng"}, cfg.Lint.Definitions["oxipng"].Tools)
+	assert.Equal(t, "oxipng", cfg.Tools["oxipng"].Download)
+	assert.Contains(t, cfg.Downloads, "oxipng")
+}
+
+func TestResolve_ProjectLintDefinitionsOverlayThePlugins(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, body string) {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	}
+	write(filepath.Join(root, "p", "linters", "shfmt", "plugin.yaml"), `lint:
+  definitions:
+    - name: shfmt
+      description: kept
+      commands:
+        - {name: format, run: "shfmt -w -s ${target}", formatter: true, batch: true}
+        - {name: other, run: other}
+`)
+	file := filepath.Join(root, ".rtunk", "rtunk.yaml")
+	write(file, `plugins:
+  sources: [{id: p, local: p}]
+lint:
+  enabled: [shfmt]
+  definitions:
+    - name: shfmt
+      commands:
+        - {name: format, run: "shfmt -w ${target}"}
+        - {name: extra, run: extra}
+`)
+	write(filepath.Join(root, ".rtunk", "user.yaml"), `lint:
+  definitions:
+    - name: shfmt
+      commands: [{name: format, batch: false}]
+`)
+
+	cfg, err := config.Resolve(file, t.TempDir())
+	require.NoError(t, err)
+	l := cfg.Lint.Definitions["shfmt"]
+	assert.Equal(t, "kept", l.Description)
+	assert.Equal(t, []config.Command{
+		{Name: "format", Run: "shfmt -w ${target}", Formatter: true},
+		{Name: "other", Run: "other"},
+		{Name: "extra", Run: "extra"},
+	}, l.Commands)
+}
+
+func TestResolve_ProjectLinterWithItsOwnDownload(t *testing.T) {
+	file := filepath.Join(t.TempDir(), ".rtunk", "rtunk.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
+	require.NoError(t, os.WriteFile(file, []byte(`lint:
+  enabled: [mylint@1.2.3]
+  downloads:
+    - name: mylint
+      downloads: [{url: "https://example.invalid/mylint"}]
+  definitions:
+    - name: mylint
+      download: mylint
+      commands: [{name: lint, run: "mylint ${target}"}]
+`), 0o600))
+
+	cfg, err := config.Resolve(file, t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, cfg.Validate())
+	assert.Equal(t, []string{"mylint"}, cfg.Lint.Definitions["mylint"].Tools)
+	assert.Equal(t, config.Tool{Name: "mylint", Download: "mylint", Shims: []string{"mylint"}}, cfg.Tools["mylint"])
+	assert.Contains(t, cfg.Downloads, "mylint")
+}
+
+func TestSourceNotFoundError_Hint(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, ".rtunk", "local-plugin"), 0o750))
+	file := filepath.Join(root, ".rtunk", "rtunk.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("plugins:\n  sources:\n    - id: x\n      local: local-plugin\n"), 0o600))
+
+	_, err := config.Resolve(file, t.TempDir())
+	assert.ErrorContains(t, err, `did you mean ".rtunk/local-plugin"?`)
+}
+
 // TestResolve_LocalSource_ResolvedFromRepoRoot: with the config in .trunk/, `local:` is relative to
 // the repo root, not to .trunk/ (issue #62).
 func TestResolve_LocalSource_ResolvedFromRepoRoot(t *testing.T) {

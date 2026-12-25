@@ -35,8 +35,12 @@ type trunkFile struct {
 		Enabled  []string     `yaml:"enabled"`
 		Disabled []string     `yaml:"disabled"` // dropped from Enabled by readLayered, whichever file enabled them
 		Ignore   []IgnoreRule `yaml:"ignore"`
+		// Definitions stay raw nodes: overlayLinters must tell a key left out from a zero value.
+		Definitions []yaml.Node `yaml:"definitions"`
+		Downloads   []Download  `yaml:"downloads"`
 	} `yaml:"lint"`
-	Actions struct {
+	Downloads []Download `yaml:"downloads"`
+	Actions   struct {
 		Enabled  []string `yaml:"enabled"`
 		Disabled []string `yaml:"disabled"`
 	} `yaml:"actions"`
@@ -57,6 +61,7 @@ type pluginFile struct {
 	} `yaml:"tools"`
 	Lint struct {
 		Definitions    []Linter        `yaml:"definitions"`
+		Downloads      []Download      `yaml:"downloads"`
 		CommentFormats []CommentFormat `yaml:"comment_formats"`
 		Files          []FileType      `yaml:"files"`
 	} `yaml:"lint"`
@@ -134,7 +139,13 @@ func resolveMerged(file, cacheDir string) (cfg Config, err error) {
 			}
 			dir := filepath.Join(root, src.Local)
 			if info, statErr := os.Stat(dir); statErr != nil || !info.IsDir() {
-				return cfg, &SourceNotFoundError{SourceID: src.ID, Path: dir}
+				notFound := &SourceNotFoundError{SourceID: src.ID, Path: dir}
+				// The config-relative spelling is the common mistake: name the one that works.
+				beside := filepath.Join(filepath.Dir(file), src.Local)
+				if info, statErr := os.Stat(beside); statErr == nil && info.IsDir() {
+					notFound.Hint = filepath.Join(filepath.Base(filepath.Dir(file)), src.Local)
+				}
+				return cfg, notFound
 			}
 			if err := mergePluginRepo(&cfg, dir, &errs); err != nil {
 				return cfg, err
@@ -151,7 +162,57 @@ func resolveMerged(file, cacheDir string) (cfg Config, err error) {
 		}
 	}
 
+	// The project's own recipes replace a plugin's of the same name.
+	for _, d := range slices.Concat(tf.Downloads, tf.Lint.Downloads) {
+		cfg.Downloads[d.Name] = d
+	}
+	if err := overlayLinters(cfg.Lint.Definitions, tf.Lint.Definitions); err != nil {
+		return cfg, &ParseError{Path: file, Err: err}
+	}
+	addLinterTools(sourceDefs{Lint: cfg.Lint.Definitions, Tools: cfg.Tools})
+
 	return cfg, errors.Join(errs...)
+}
+
+// overlayLinters applies the project's own lint.definitions over the plugins': only the keys an
+// entry sets change, and its commands are matched by name (an unknown name adds a command).
+func overlayLinters(defs map[string]Linter, nodes []yaml.Node) error {
+	for i := range nodes {
+		var over struct {
+			Name     string      `yaml:"name"`
+			Commands []yaml.Node `yaml:"commands"`
+		}
+		if err := nodes[i].Decode(&over); err != nil {
+			return err
+		}
+		l := defs[over.Name]
+		cmds := slices.Clone(l.Commands)
+		if err := nodes[i].Decode(&l); err != nil {
+			return err
+		}
+		for j := range over.Commands {
+			var c Command
+			if err := over.Commands[j].Decode(&c); err != nil {
+				return err
+			}
+			found := false
+			for k := range cmds { // every same-named command: a plugin may have one per platform
+				if cmds[k].Name != c.Name {
+					continue
+				}
+				found = true
+				if err := over.Commands[j].Decode(&cmds[k]); err != nil {
+					return err
+				}
+			}
+			if !found {
+				cmds = append(cmds, c)
+			}
+		}
+		l.Commands = cmds
+		defs[over.Name] = l
+	}
+	return nil
 }
 
 func readTrunkFile(path string) (trunkFile, error) {
@@ -229,6 +290,9 @@ func (tf *trunkFile) merge(o trunkFile) {
 	tf.Lint.Enabled = mergeEnabled(tf.Lint.Enabled, o.Lint.Enabled)
 	tf.Lint.Disabled = append(tf.Lint.Disabled, o.Lint.Disabled...)
 	tf.Lint.Ignore = append(tf.Lint.Ignore, o.Lint.Ignore...)
+	tf.Lint.Definitions = append(tf.Lint.Definitions, o.Lint.Definitions...)
+	tf.Lint.Downloads = append(tf.Lint.Downloads, o.Lint.Downloads...)
+	tf.Downloads = append(tf.Downloads, o.Downloads...)
 	tf.Actions.Enabled = mergeEnabled(tf.Actions.Enabled, o.Actions.Enabled)
 	tf.Actions.Disabled = append(tf.Actions.Disabled, o.Actions.Disabled...)
 }
@@ -325,13 +389,30 @@ func parseSourceDir(dir string) (defs sourceDefs, dupErrs []error, err error) {
 			}
 
 			mergeKeyed(defs.Downloads, pf.Downloads, func(d Download) string { return d.Name }, "download", &dupErrs)
+			mergeKeyed(defs.Downloads, pf.Lint.Downloads, func(d Download) string { return d.Name }, "download", &dupErrs)
 			mergeKeyed(defs.Tools, pf.Tools.Definitions, func(t Tool) string { return t.Name }, "tool", &dupErrs)
 			mergeKeyed(defs.Lint, pf.Lint.Definitions, func(l Linter) string { return l.Name }, "lint", &dupErrs)
 			mergeKeyed(defs.Actions, pf.Actions.Definitions, func(a Action) string { return a.ID }, "action", &dupErrs)
 			mergeKeyed(defs.Runtimes, pf.Runtimes.Definitions, func(r Runtime) string { return r.Type }, "runtime", &dupErrs)
 		}
 	}
+	addLinterTools(defs)
 	return defs, dupErrs, nil
+}
+
+// addLinterTools gives every linter that downloads its binary itself the tool the engine
+// installs and puts on PATH.
+func addLinterTools(defs sourceDefs) {
+	for name, l := range defs.Lint {
+		if l.Download == "" || len(l.Tools) > 0 {
+			continue
+		}
+		if _, ok := defs.Tools[name]; !ok {
+			defs.Tools[name] = Tool{Name: name, Download: l.Download, Shims: []string{name}, KnownGoodVersion: l.KnownGoodVersion}
+		}
+		l.Tools = []string{name}
+		defs.Lint[name] = l
+	}
 }
 
 // setSourceRoot stamps root onto every Linter defs.Lint holds -- root is where ${plugin} should

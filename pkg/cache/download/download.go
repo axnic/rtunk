@@ -296,7 +296,7 @@ func fetchToolRef(cfg config.Config, root, repoRoot string, ref Ref, events chan
 	// tool.ExtraPackages entries are passed straight through, unparsed -- each runtime's own
 	// installer is the only place that knows its own ecosystem's "name[==@:]version" syntax (see
 	// config.Tool.ExtraPackages's doc comment).
-	if err := InstallPackage(rt, runtimeInstallDir, installDir, tool.ResolvedPackage(version), version, tool.ExtraPackages); err != nil {
+	if err := InstallPackage(rt, runtimeInstallDir, installDir, tool.ResolvedPackage(LowerBound(version)), version, tool.ExtraPackages); err != nil {
 		events <- Event{Ref: ref, Phase: Failed, Err: err}
 		return
 	}
@@ -335,6 +335,7 @@ func fetchToolRef(cfg config.Config, root, repoRoot string, ref Ref, events chan
 // itself; the caller emits Done (after writing shims) or Failed on a returned error.
 func fetchDownload(root string, ref Ref, dl config.Download, version, installDir string, events chan<- Event) error {
 	events <- Event{Ref: ref, Phase: Started}
+	version = LowerBound(version) // a URL names one release, never a range
 	entry, osVal, cpuVal, ok := MatchEntry(dl.Downloads, runtime.GOOS, runtime.GOARCH, version)
 	if !ok {
 		err := fmt.Errorf("download: %s %q: no download entry for %s/%s", ref.Category, ref.ID, runtime.GOOS, runtime.GOARCH)
