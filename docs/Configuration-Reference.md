@@ -102,7 +102,9 @@ variants; nothing in the config file does that.
 The version may be a range (`prettier@^3.0.0`). A tool installed by a package manager (npm, pip,
 gem, cargo, composer, go) gets it as written, so it must be a range that manager understands. A
 download has one release per URL, so it takes the lower bound of the range: `>=1.94.0` downloads
-`1.94.0`.
+`1.94.0`. That works for a range starting with `>=`, `^`, `~`, `~=`, `~>`, `=` or `==`, compound
+ones included (`>=1.2||^3` downloads `1.2`). Anything else (`<2`, `==1.*`) goes into the URL as
+written.
 
 `rtunk linters enable` and `rtunk actions enable` edit these lists for you; see [Managing
 Linters](Managing-Linters.md) and [Actions and Git Hooks](Actions-And-Git-Hooks.md).

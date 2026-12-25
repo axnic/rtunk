@@ -40,6 +40,9 @@ func TestInstallPackage_Python_Range(t *testing.T) {
 		">=1.2,<2": "pkg>=1.2,<2",
 		"<2":       "pkg<2",
 		"=1.2.3":   "pkg===1.2.3",
+		"==1.2.3":  "pkg==1.2.3",
+		"==1.*":    "pkg==1.*",
+		"~=1.2":    "pkg~=1.2",
 	} {
 		assert.Equal(t, want, installedSpec(t, "python", "pip", version), version)
 	}
