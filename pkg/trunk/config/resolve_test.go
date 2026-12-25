@@ -182,6 +182,31 @@ func TestSourceNotFoundError_Hint(t *testing.T) {
 	assert.ErrorContains(t, err, `did you mean ".rtunk/local-plugin"?`)
 }
 
+func TestResolve_LinterDownloadBecomesATool(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, body string) {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	}
+	write(filepath.Join(root, "p", "linters", "oxipng", "plugin.yaml"), `lint:
+  downloads:
+    - name: oxipng
+      downloads: [{url: "https://example.invalid/oxipng"}]
+  definitions:
+    - name: oxipng
+      download: oxipng
+      known_good_version: 9.1.5
+`)
+	file := filepath.Join(root, ".rtunk", "rtunk.yaml")
+	write(file, "plugins:\n  sources:\n    - id: p\n      local: p\nlint:\n  enabled: [oxipng@10.2.0]\n")
+
+	cfg, err := config.Resolve(file, t.TempDir())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"oxipng"}, cfg.Lint.Definitions["oxipng"].Tools)
+	assert.Equal(t, "oxipng", cfg.Tools["oxipng"].Download)
+	assert.Contains(t, cfg.Downloads, "oxipng")
+}
+
 // TestResolve_LocalSource_ResolvedFromRepoRoot: with the config in .trunk/, `local:` is relative to
 // the repo root, not to .trunk/ (issue #62).
 func TestResolve_LocalSource_ResolvedFromRepoRoot(t *testing.T) {

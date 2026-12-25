@@ -148,9 +148,12 @@ func (s *ShimList) UnmarshalYAML(node *yaml.Node) error {
 // Linter is a linter definition (ARCHITECTURE.md `lint:`), tying files, tools, and commands
 // together.
 type Linter struct {
-	Name               string          `yaml:"name"`
-	Files              []string        `yaml:"files,omitempty"`
-	Tools              []string        `yaml:"tools,omitempty"`
+	Name  string   `yaml:"name"`
+	Files []string `yaml:"files,omitempty"`
+	Tools []string `yaml:"tools,omitempty"`
+	// Download names the download a linter runs straight from, with no tool of its own (real
+	// catalog example: oxipng). Turned into a same-named tool when the source is parsed.
+	Download           string          `yaml:"download,omitempty"`
 	MainTool           string          `yaml:"main_tool,omitempty"`
 	Description        string          `yaml:"description,omitempty"`
 	Commands           []Command       `yaml:"commands,omitempty"`
