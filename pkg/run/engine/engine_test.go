@@ -3694,6 +3694,15 @@ func TestForwardInstall_TranslatesAndBalances(t *testing.T) {
 	got = nil
 	assert.EqualError(t, forwardInstall(evs, func(ev Event) { got = append(got, ev) }), "boom2")
 	assert.Empty(t, got, "no InstallDone for an item that never started")
+
+	// Announced by InstallPlanned, then installed by another process while this one waited.
+	evs = make(chan download.Event, 2)
+	evs <- download.Event{Ref: ref("waited"), Phase: download.Cached}
+	evs <- download.Event{Ref: ref("waited"), Phase: download.Cached}
+	close(evs)
+	got = nil
+	assert.Empty(t, forwardInstallAll(evs, func(ev Event) { got = append(got, ev) }, true))
+	assert.Equal(t, []Event{{Phase: InstallDone, Item: "tools/waited"}}, got)
 }
 
 func TestLogLinterEnd_IgnoresTheNewPhases(t *testing.T) {

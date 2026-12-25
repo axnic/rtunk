@@ -117,8 +117,9 @@ existing lock:
 
 - **The recorded process id no longer exists on the host** → the lock is stale: delete it and proceed
   with the fetch normally.
-- **The recorded process is still alive** → stop immediately with an error naming which repository is
-  currently fetching which item, and that the user should retry later. **No waiting, no retry loop.**
+- **The recorded process is still alive** → wait for it, then use what it installed (or install the
+  item, if that process failed). After 15 minutes, stop with an error naming which repository is
+  currently fetching which item, and that the user should retry later.
 
 This is a real, cross-process, filesystem-level lock, scoped to the one target being written, not a
 single in-memory coordination point.

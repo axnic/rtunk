@@ -2,7 +2,6 @@ package download
 
 import (
 	"fmt"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,7 +18,31 @@ import (
 	"github.com/axnic/rtunk/pkg/trunk/config"
 )
 
-func TestAcquireInstallLock_SecondLiveClaimFailsFast(t *testing.T) {
+// shortLockWait makes a wait on a lock nobody releases end quickly.
+func shortLockWait(t *testing.T) {
+	old := lockWait
+	lockWait = 10 * time.Millisecond
+	t.Cleanup(func() { lockWait = old })
+}
+
+func TestAcquireInstallLock_WaitsForLiveHolder(t *testing.T) {
+	installDir := filepath.Join(t.TempDir(), "tools", "eslint", "1.0.0")
+	release, err := acquireInstallLock(installDir, "/repo/a")
+	require.NoError(t, err)
+
+	var released atomic.Bool
+	time.AfterFunc(50*time.Millisecond, func() {
+		released.Store(true)
+		release()
+	})
+	release2, err := acquireInstallLock(installDir, "/repo/b")
+	require.NoError(t, err)
+	assert.True(t, released.Load(), "the second claim must only succeed once the first is released")
+	release2()
+}
+
+func TestAcquireInstallLock_StuckHolderIsNamed(t *testing.T) {
+	shortLockWait(t)
 	installDir := filepath.Join(t.TempDir(), "tools", "eslint", "1.0.0")
 
 	release, err := acquireInstallLock(installDir, "/repo/a")
@@ -76,7 +100,8 @@ func bareBinaryConfig(url string) config.Config {
 	}
 }
 
-func TestDownload_ConcurrentInstall_SecondRepoFailsFast(t *testing.T) {
+func TestDownload_ConcurrentInstall_StuckHolderFails(t *testing.T) {
+	shortLockWait(t)
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
@@ -102,7 +127,7 @@ func TestDownload_ConcurrentInstall_SecondRepoFailsFast(t *testing.T) {
 			assert.Contains(t, ev.Err.Error(), "retry later")
 		}
 	}
-	assert.True(t, failed, "a second repo racing an already-locked install must fail, not wait")
+	assert.True(t, failed, "a second repo must give up on an install that never ends")
 	assert.Zero(t, hits.Load(), "a locked-out install must never start fetching")
 }
 
@@ -110,9 +135,9 @@ func TestDownload_ConcurrentInstall_SecondRepoFailsFast(t *testing.T) {
 // review finding: fetchDownload removes its blob right after installing, so a second concurrent
 // installer of the identical item (same URL, same blobPath) could ENOENT on a blob the first
 // already removed. With the install lock, only one installer ever reaches FetchBlob; every other
-// one either fails fast on the lock or, arriving after the winner finished, sees it Cached.
+// one waits for the lock, then sees it Cached.
 func TestDownload_ConcurrentSameRef_NeverRacesBlobRemoval(t *testing.T) {
-	t.Run("second installer fails fast while the first holds the lock", func(t *testing.T) {
+	t.Run("second installer waits for the first, then finds it cached", func(t *testing.T) {
 		var hits atomic.Int32
 		entered, unblock := make(chan struct{}), make(chan struct{})
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -145,22 +170,22 @@ func TestDownload_ConcurrentSameRef_NeverRacesBlobRemoval(t *testing.T) {
 
 		second, err := Download(cfg, cacheDir, "/repo/b", ref)
 		require.NoError(t, err)
-		var secondErr error
+		time.AfterFunc(50*time.Millisecond, release)
+		var secondPhases []Phase
 		for ev := range second {
-			if ev.Phase == Failed {
-				secondErr = ev.Err
-			}
+			assert.NoError(t, ev.Err)
+			secondPhases = append(secondPhases, ev.Phase)
 		}
-		require.Error(t, secondErr)
-		assert.Contains(t, secondErr.Error(), "/repo/a")
+		assert.Equal(t, []Phase{Cached}, secondPhases)
 
-		release()
 		<-firstDone
 		assert.Contains(t, firstPhases, Done)
 		assert.Equal(t, int32(1), hits.Load(), "only the lock holder may fetch")
 	})
 
 	t.Run("unsynchronized racers never ENOENT and fetch exactly once", func(t *testing.T) {
+		defer func(old time.Duration) { lockPoll = old }(lockPoll)
+		lockPoll = time.Millisecond
 		for range 20 {
 			var hits atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -185,8 +210,7 @@ func TestDownload_ConcurrentSameRef_NeverRacesBlobRemoval(t *testing.T) {
 						case Done:
 							dones.Add(1)
 						case Failed:
-							assert.NotErrorIs(t, ev.Err, fs.ErrNotExist, "a racer must never ENOENT on a removed blob")
-							assert.Contains(t, ev.Err.Error(), "already installing")
+							assert.NoError(t, ev.Err, "a racer waits, and never sees a removed blob")
 						}
 					}
 				})

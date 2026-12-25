@@ -1160,8 +1160,8 @@ func forwardInstall(evs <-chan download.Event, emit func(Event)) error {
 }
 
 // forwardInstallAll drains evs, emitting Install* events, and returns each failed item's error
-// keyed by "category/id". With closeUnstarted a failed item that never started still gets its
-// InstallDone, for callers that announced it with InstallPlanned.
+// keyed by "category/id". With closeUnstarted a failed or cached item that never started still gets
+// its InstallDone, for callers that announced it with InstallPlanned.
 func forwardInstallAll(evs <-chan download.Event, emit func(Event), closeUnstarted bool) map[string]error {
 	started := map[string]bool{}
 	failed := map[string]error{}
@@ -1175,6 +1175,11 @@ func forwardInstallAll(evs <-chan download.Event, emit func(Event), closeUnstart
 			emit(Event{Phase: InstallProgress, Item: item, Bytes: ev.Bytes, BytesTotal: ev.Total})
 		case download.Done:
 			if started[item] {
+				emit(Event{Phase: InstallDone, Item: item})
+			}
+		case download.Cached: // another process installed it while this one waited for its lock
+			if closeUnstarted && !started[item] {
+				started[item] = true // several tools can report the same runtime
 				emit(Event{Phase: InstallDone, Item: item})
 			}
 		case download.Failed:
