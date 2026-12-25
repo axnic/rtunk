@@ -122,3 +122,15 @@ func TestRun_LinterEnvironment(t *testing.T) {
 	})
 	assert.Equal(t, []string{"bar hunter2 [] /plugins/bin:" + os.Getenv("PATH")}, got)
 }
+
+func TestRun_LinterEnvironment_ListCreatesCachedir(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "a.txt"), "x\n")
+
+	got := runLinter(t, dir, config.Linter{
+		Name: "g", Files: []string{"ALL"},
+		Environment: []config.EnvironmentEntry{{Name: "CACHE", List: []string{"${cachedir}"}}},
+		Commands:    []config.Command{echoCommand("lint", `"x:1:$(test -d "$CACHE" && echo there)"`)},
+	})
+	assert.Equal(t, []string{"there"}, got)
+}

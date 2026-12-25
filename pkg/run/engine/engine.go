@@ -589,7 +589,9 @@ func linterEnv(cfg config.Config, root, repoRoot string, linter config.Linter) (
 	if rt, ok := cfg.Runtimes.Definitions[runtimeID]; ok {
 		subst["runtime"] = download.InstallDir(root, "runtimes", runtimeID, download.ResolveVersion(cfg.Runtimes.Enabled, runtimeID, rt.KnownGoodVersion))
 	}
-	if slices.ContainsFunc(linter.Environment, func(e config.EnvironmentEntry) bool { return strings.Contains(e.Value, "cachedir}") }) {
+	if slices.ContainsFunc(linter.Environment, func(e config.EnvironmentEntry) bool {
+		return strings.Contains(e.Value+strings.Join(e.List, ""), "cachedir}")
+	}) {
 		if err := os.MkdirAll(subst["cachedir"], 0o750); err != nil {
 			return nil, nil, err
 		}
