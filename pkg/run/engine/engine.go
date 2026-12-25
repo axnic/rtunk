@@ -127,6 +127,7 @@ type job struct {
 	cmd           config.Command
 	batch         []string
 	pathEnv       string
+	env           []string // linter.Environment resolved, PATH excluded (merged into pathEnv)
 	parserPathEnv string
 	resolvedDir   string
 	toolVersions  map[string]string // linter.Tools resolved to versions, for the run log only
@@ -372,6 +373,7 @@ func buildJobs(ctx context.Context, cfg config.Config, root, cacheDir, repoRoot,
 
 	var jobs []job
 	var pathEnv string
+	var env []string
 	pathEnvResolved := false
 	versions := toolVersions(cfg, linter.Tools)
 	emit := func(ev Event) { events <- ev }
@@ -477,7 +479,13 @@ func buildJobs(ctx context.Context, cfg config.Config, root, cacheDir, repoRoot,
 				}
 				shimDirs = append(shimDirs, dir)
 			}
-			pathEnv = strings.Join(shimDirs, string(os.PathListSeparator))
+			extraPath, extraEnv, err := linterEnv(cfg, root, repoRoot, linter)
+			if err != nil {
+				events <- Event{Linter: name, Phase: Failed, Note: "resolving environment", Err: err, Files: relFiles}
+				return nil
+			}
+			env = extraEnv
+			pathEnv = strings.Join(append(shimDirs, extraPath...), string(os.PathListSeparator))
 			pathEnvResolved = true
 		}
 
@@ -508,7 +516,7 @@ func buildJobs(ctx context.Context, cfg config.Config, root, cacheDir, repoRoot,
 			for _, batch := range batches {
 				jobs = append(jobs, job{
 					linterName: name, linter: linter, cmd: cmd, batch: batch,
-					pathEnv: pathEnv, parserPathEnv: parserPathEnv, resolvedDir: dir, toolVersions: versions, files: relFiles, dryRun: dryRun,
+					pathEnv: pathEnv, env: env, parserPathEnv: parserPathEnv, resolvedDir: dir, toolVersions: versions, files: relFiles, dryRun: dryRun,
 				})
 			}
 		}
@@ -556,6 +564,49 @@ func splitBatch(linterName string, cmd config.Command, targets []string) [][]str
 		size += n
 	}
 	return append(batches, targets[start:])
+}
+
+// linterEnv resolves linter.Environment: its PATH entries as directories to add to the shims', and
+// every other variable as NAME=value. An entry may name a variable baseEnv withholds
+// (${env.GITHUB_TOKEN}): the plugin asks for that one explicitly, as in trunk.
+func linterEnv(cfg config.Config, root, repoRoot string, linter config.Linter) (path, env []string, err error) {
+	if len(linter.Environment) == 0 {
+		return nil, nil, nil
+	}
+	shared := filepath.Join(root, "linter-cache", linter.Name)
+	subst := map[string]string{
+		"plugin": linter.SourceRoot, "cwd": filepath.Join(linter.SourceRoot, linter.SourceDir), "workspace": repoRoot,
+		"shared_cachedir": shared,
+		"cachedir":        filepath.Join(shared, fmt.Sprintf("%x", sha256.Sum256([]byte(repoRoot)))[:16]),
+	}
+	runtimeID := linter.Runtime
+	if len(linter.Tools) > 0 {
+		id := cmp.Or(linter.MainTool, linter.Tools[0])
+		tool := cfg.Tools[id]
+		subst["linter"] = download.InstallDir(root, "tools", id, download.ResolveVersion(cfg.Lint.Enabled, id, tool.KnownGoodVersion))
+		runtimeID = cmp.Or(runtimeID, tool.Runtime)
+	}
+	if rt, ok := cfg.Runtimes.Definitions[runtimeID]; ok {
+		subst["runtime"] = download.InstallDir(root, "runtimes", runtimeID, download.ResolveVersion(cfg.Runtimes.Enabled, runtimeID, rt.KnownGoodVersion))
+	}
+	if slices.ContainsFunc(linter.Environment, func(e config.EnvironmentEntry) bool { return strings.Contains(e.Value, "cachedir}") }) {
+		if err := os.MkdirAll(subst["cachedir"], 0o750); err != nil {
+			return nil, nil, err
+		}
+	}
+	for _, kv := range download.BuildEnv(linter.Environment, subst) {
+		value, ok := strings.CutPrefix(kv, "PATH=")
+		if !ok {
+			env = append(env, kv)
+			continue
+		}
+		for _, dir := range filepath.SplitList(value) {
+			if filepath.IsAbs(dir) { // an empty or relative entry would put the checked repository on PATH
+				path = append(path, dir)
+			}
+		}
+	}
+	return path, env, nil
 }
 
 // parentDirs maps files (relative to one resolved directory) to their sorted, deduplicated
@@ -747,7 +798,7 @@ func runBatch(ctx context.Context, j job, repoRoot string, inPlaceMu *sync.Mutex
 			setupCmd.Run = j.cmd.PrepareRun
 			setupID := log.NextID()
 			inv := runlog.Event{T: runlog.KindInvocation, ID: setupID, Linter: j.linterName, Sandbox: ""}
-			_, stderrOut, exitCode, err := runOneInvocation(prepareCtx, setupCmd, j.resolvedDir, j.pathEnv, nil, pluginDir, cwdDir, log, inv, "")
+			_, stderrOut, exitCode, err := runOneInvocation(prepareCtx, setupCmd, j.resolvedDir, j.pathEnv, j.env, nil, pluginDir, cwdDir, log, inv, "")
 			switch {
 			case err != nil:
 				state.err = err
@@ -875,7 +926,7 @@ func runBatch(ctx context.Context, j job, repoRoot string, inPlaceMu *sync.Mutex
 
 	readFrom := outputSource(j.cmd)
 	inv := runlog.Event{T: runlog.KindInvocation, ID: id, Linter: j.linterName, ToolVersions: j.toolVersions, Sandbox: sandboxType}
-	out, stderr, exitCode, err := runOneInvocation(ctx, j.cmd, workDir, j.pathEnv, j.batch, pluginDir, cwdDir, log, inv, stdin)
+	out, stderr, exitCode, err := runOneInvocation(ctx, j.cmd, workDir, j.pathEnv, j.env, j.batch, pluginDir, cwdDir, log, inv, stdin)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1113,7 +1164,7 @@ func runStdinFormatterFile(ctx context.Context, j job, f, pluginDir, cwdDir stri
 		return false, err
 	}
 	inv := runlog.Event{T: runlog.KindInvocation, ID: id, Linter: j.linterName, ToolVersions: j.toolVersions}
-	out, stderrOut, exitCode, err := runOneInvocation(ctx, j.cmd, j.resolvedDir, j.pathEnv, []string{f}, pluginDir, cwdDir, log, inv, string(before))
+	out, stderrOut, exitCode, err := runOneInvocation(ctx, j.cmd, j.resolvedDir, j.pathEnv, j.env, []string{f}, pluginDir, cwdDir, log, inv, string(before))
 	if err != nil {
 		return false, err
 	}
@@ -1380,7 +1431,7 @@ func runToolHealthChecks(ctx context.Context, tool config.Tool, toolID, shimDir,
 		checkCmd := config.Command{Name: "health_check", Run: check.Command}
 		id := log.NextID()
 		inv := runlog.Event{T: runlog.KindInvocation, ID: id, Linter: toolID, Sandbox: ""}
-		_, stderrOut, exitCode, err := runOneInvocation(ctx, checkCmd, repoRoot, shimDir, nil, "", "", log, inv, "")
+		_, stderrOut, exitCode, err := runOneInvocation(ctx, checkCmd, repoRoot, shimDir, nil, nil, "", "", log, inv, "")
 		if err != nil {
 			return err
 		}
@@ -1502,7 +1553,7 @@ func unquoteTarget(run string) string {
 // A non-nil log records the invocation (inv arrives pre-filled by the caller with its id, linter,
 // tool versions and sandbox, and is completed here with the command line actually run), both raw
 // output streams, and the exit; a nil log records nothing.
-func runOneInvocation(ctx context.Context, cmd config.Command, workDir, pathEnv string, files []string, pluginDir, cwdDir string, log *runlog.Writer, inv runlog.Event, stdin string) (out, stderrOut string, exitCode int, err error) {
+func runOneInvocation(ctx context.Context, cmd config.Command, workDir, pathEnv string, env, files []string, pluginDir, cwdDir string, log *runlog.Writer, inv runlog.Event, stdin string) (out, stderrOut string, exitCode int, err error) {
 	target := strings.Join(download.QuoteAll(files), " ")
 
 	var tmpfile string
@@ -1533,7 +1584,7 @@ func runOneInvocation(ctx context.Context, cmd config.Command, workDir, pathEnv 
 	if pathEnv != "" {
 		path = pathEnv + string(os.PathListSeparator) + path
 	}
-	c.Env = append(baseEnv(), "PATH="+path)
+	c.Env = append(append(baseEnv(), "PATH="+path), env...)
 
 	inv.Template, inv.Files, inv.Cwd, inv.PathPrefix, inv.Argv = cmd.Run, files, workDir, pathEnv, c.Args
 	log.Emit(inv)

@@ -160,21 +160,23 @@ type Linter struct {
 	// Runtime alone puts that runtime on PATH (real catalog example: ktlint, a script that needs
 	// java). With Package it also declares the linter's tool inline (rubocop, remark-lint), turned
 	// into a same-named tool like Download.
-	Runtime            string          `yaml:"runtime,omitempty"`
-	Package            string          `yaml:"package,omitempty"`
-	ExtraPackages      []string        `yaml:"extra_packages,omitempty"`
-	Description        string          `yaml:"description,omitempty"`
-	Commands           []Command       `yaml:"commands,omitempty"`
-	DirectConfigs      []string        `yaml:"direct_configs,omitempty"`
-	AffectsCache       []string        `yaml:"affects_cache,omitempty"`
-	IssueURLFormat     string          `yaml:"issue_url_format,omitempty"`
-	SuggestIf          string          `yaml:"suggest_if,omitempty"`
-	KnownGoodVersion   string          `yaml:"known_good_version,omitempty"`
-	KnownBadVersions   []string        `yaml:"known_bad_versions,omitempty"`
-	SupportedPlatforms []string        `yaml:"supported_platforms,omitempty"`
-	RunTimeout         string          `yaml:"run_timeout,omitempty"`
-	CacheResults       *bool           `yaml:"cache_results,omitempty"`
-	VersionCommand     *VersionCommand `yaml:"version_command,omitempty"`
+	Runtime       string   `yaml:"runtime,omitempty"`
+	Package       string   `yaml:"package,omitempty"`
+	ExtraPackages []string `yaml:"extra_packages,omitempty"`
+	Description   string   `yaml:"description,omitempty"`
+	// Environment adds variables to every command of the linter; a PATH entry extends its PATH.
+	Environment        []EnvironmentEntry `yaml:"environment,omitempty"`
+	Commands           []Command          `yaml:"commands,omitempty"`
+	DirectConfigs      []string           `yaml:"direct_configs,omitempty"`
+	AffectsCache       []string           `yaml:"affects_cache,omitempty"`
+	IssueURLFormat     string             `yaml:"issue_url_format,omitempty"`
+	SuggestIf          string             `yaml:"suggest_if,omitempty"`
+	KnownGoodVersion   string             `yaml:"known_good_version,omitempty"`
+	KnownBadVersions   []string           `yaml:"known_bad_versions,omitempty"`
+	SupportedPlatforms []string           `yaml:"supported_platforms,omitempty"`
+	RunTimeout         string             `yaml:"run_timeout,omitempty"`
+	CacheResults       *bool              `yaml:"cache_results,omitempty"`
+	VersionCommand     *VersionCommand    `yaml:"version_command,omitempty"`
 	// Deprecated is a human-readable migration message naming this linter's replacement (real
 	// catalog example: linters/black/plugin.yaml's black-py, linters/rubocop/plugin.yaml's
 	// rubocop-fmt) -- surfaced as a warning by CheckDeprecations for any enabled linter that
