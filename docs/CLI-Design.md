@@ -64,7 +64,7 @@ checks (pylint's `duplicate-code`) see all of them. It is split into several pro
 
 - it is `trufflehog`, which crashes on a long file list: at most 200 files per process;
 - the command line would not fit the OS limit (128 KiB on Linux, where rtunk hands it to `sh -c` as
-  one string; 768 KiB on macOS).
+  one string; 512 KiB on macOS).
 
 A split linter does not see across processes: a cross-file finding can be missed, and a finding about
 the project as a whole can be reported once per process.

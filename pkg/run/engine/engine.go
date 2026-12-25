@@ -494,15 +494,20 @@ func buildJobs(ctx context.Context, cfg config.Config, root, cacheDir, repoRoot,
 	return jobs
 }
 
+// maxCommandLine is how long the string handed to `sh -c` may be. Linux caps one argument at
+// 128 KiB (MAX_ARG_STRLEN). macOS has no such cap, only 1 MiB for all arguments, their pointers and
+// the environment together, so half of it is left for the last two.
+func maxCommandLine() int {
+	if runtime.GOOS == "darwin" {
+		return 512 << 10
+	}
+	return 128 << 10
+}
+
 // splitBatch is the one batch of targets, unless it cannot run as one: trufflehog's file cap, or a
 // command line over the OS limit.
 func splitBatch(linterName string, cmd config.Command, targets []string) [][]string {
-	// Linux caps the one string handed to `sh -c` at 128 KiB (MAX_ARG_STRLEN). macOS has no such
-	// cap, only 1 MiB for all arguments and the environment together.
-	limit := 128 << 10
-	if runtime.GOOS == "darwin" {
-		limit = 768 << 10
-	}
+	limit := maxCommandLine()
 	// The parser substitutes the same ${target} into its own command line.
 	templates := []string{cmd.Run}
 	if cmd.Parser != nil {

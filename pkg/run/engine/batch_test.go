@@ -53,10 +53,10 @@ func TestRun_TrufflehogBatchIsSplit(t *testing.T) {
 	assert.Equal(t, 2, invocations(t, "trufflehog", "true ${target}", trufflehogMaxFiles+1, "%d.nt"))
 }
 
-// 700 names of 200 bytes pass Linux's 128 KiB cap on the one string handed to `sh -c`.
 func TestRun_BatchCommandOverTheOSLimitIsSplit(t *testing.T) {
-	long := strings.Repeat("a", 196) + "%04d.nt"
-	assert.Equal(t, 2, invocations(t, "l", "true ${target}", 700, long))
+	long := strings.Repeat("a", 196) + "%04d.nt" // 203 bytes each, once quoted
+	n := maxCommandLine() / 203 * 4 / 3
+	assert.Equal(t, 2, invocations(t, "l", "true ${target}", n, long))
 	// Naming ${target} twice halves what fits.
-	assert.Equal(t, 3, invocations(t, "l", "true ${target} ${target}", 700, long))
+	assert.Equal(t, 3, invocations(t, "l", "true ${target} ${target}", n, long))
 }
