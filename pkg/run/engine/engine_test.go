@@ -1079,8 +1079,8 @@ func TestRun_NewOutputFormatDispatch(t *testing.T) {
 
 // TestRun_RunFromAndSandbox covers v0.3.2's real engine wiring end to end: RunFrom resolution
 // (${target_directory}), SandboxType staging (copy_targets, expanded -- including expanded's
-// empty-RunFrom default to the target's own directory), the two combined (mirroring snyk's real
-// ${parent}+copy_targets), and a Batch: true command whose matched files span two different
+// empty-RunFrom default to the target's own directory), copy_targets run from repoRoot,
+// and a Batch: true command whose matched files span two different
 // resolved directories. Each fixture linter is scoped to its own dedicated FileType (a unique
 // extension) so that walking every fixture directory in one Run() call never lets one linter
 // accidentally match another's files.
@@ -1124,7 +1124,7 @@ func TestRun_RunFromAndSandbox(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(expDir, "a.exp"), []byte("x\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(expDir, "b.exp"), []byte("x\n"), 0o644))
 
-	// combo-linter (.combo): mirrors snyk (${parent} -> repoRoot, + copy_targets). resolvedDir is
+	// combo-linter (.combo): copy_targets with no RunFrom. resolvedDir is
 	// repoRoot, so the sandboxed copy must preserve the nested "combo/" prefix, not flatten it.
 	comboDir := filepath.Join(repoRoot, "combo")
 	require.NoError(t, os.MkdirAll(comboDir, 0o755))
@@ -1176,7 +1176,7 @@ func TestRun_RunFromAndSandbox(t *testing.T) {
 						Name: "combo-linter", Files: []string{"combo"}, Tools: []string{"faketool"},
 						Commands: []config.Command{{
 							Name: "lint", Run: "faketool pwdls ${target}", Output: "sarif",
-							RunFrom: "${parent}", SandboxType: "copy_targets",
+							SandboxType: "copy_targets",
 						}},
 					},
 					"batch-split-linter": {
@@ -1232,7 +1232,7 @@ func TestRun_RunFromAndSandbox(t *testing.T) {
 		assert.Contains(t, f.Message, "files=a.exp,b.exp")
 	}
 
-	// combo: ${parent} resolves to repoRoot, but copy_targets still sandboxes -- the sandbox's
+	// combo: no RunFrom means repoRoot, but copy_targets still sandboxes -- the sandbox's
 	// recursive listing must show the nested "combo/target.combo" path (not a flattened
 	// "target.combo"), and the finding's File must still come back repoRoot-relative.
 	comboEv := byLinter["combo-linter"]
