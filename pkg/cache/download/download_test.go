@@ -307,6 +307,50 @@ chmod +x "$3/node_modules/.bin/eslint"
 	assert.Equal(t, "ran-eslint\n", string(out))
 }
 
+func TestDownload_ToolRuntimePackage_NoShimsExposesEveryExecutable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("npm stub is a POSIX shell script")
+	}
+
+	npmScript := `#!/bin/sh
+mkdir -p "$3/node_modules/.bin"
+cat > "$3/node_modules/.bin/eslint" <<'EOS'
+#!/bin/sh
+echo ran-eslint
+EOS
+chmod +x "$3/node_modules/.bin/eslint"
+`
+	archive := tarGzBytes(t, "node-18.0.0", "bin/npm", npmScript)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(archive)
+	}))
+	defer srv.Close()
+
+	cfg := nodeToolConfig(srv.URL + "/node.tar.gz")
+	tool := cfg.Tools["eslint"]
+	tool.Shims = nil // a package a linter declares inline names no executable
+	cfg.Tools["eslint"] = tool
+	cacheDir := t.TempDir()
+	events, err := download.Download(cfg, cacheDir, "/repo", download.Ref{Category: "tools", ID: "eslint"})
+	require.NoError(t, err)
+
+	var phases []download.Phase
+	for ev := range events {
+		require.NoError(t, ev.Err, "event: %+v", ev)
+		phases = append(phases, ev.Phase)
+	}
+	assert.Contains(t, phases, download.Done)
+
+	root, err := download.Root(cacheDir)
+	require.NoError(t, err)
+	shimPath := download.ShimPath(root, "tools", "eslint", "8.10.0", "eslint")
+	require.FileExists(t, shimPath)
+
+	out, err := exec.Command(shimPath).CombinedOutput()
+	require.NoError(t, err, "shim output: %s", out)
+	assert.Equal(t, "ran-eslint\n", string(out))
+}
+
 // TestInstallPackagesFile_Node_NodeModulesBin drives InstallPackagesFile with a stub npm that
 // lays its installed binary out at node_modules/.bin/<name> -- the same real layout
 // installNodePackage's own test (TestDownload_ToolRuntimePackage_NodeModulesBin) already pins

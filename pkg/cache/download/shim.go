@@ -37,6 +37,20 @@ func FindShimTarget(installDir, name string) (string, error) {
 	return "", fmt.Errorf("download: %s: no executable found under %s", name, installDir)
 }
 
+// installedExecutables names every executable a package manager put in installDir's bin directory.
+func installedExecutables(installDir string) []string {
+	var names []string
+	for _, p := range shimSearchPaths(installDir, "*")[1:] { // [0] is installDir itself, not a bin directory
+		matches, _ := filepath.Glob(p)
+		for _, m := range matches {
+			if info, err := os.Stat(m); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+				names = append(names, filepath.Base(m))
+			}
+		}
+	}
+	return names
+}
+
 // WriteShim writes a POSIX shell wrapper at path that execs target with whatever arguments it's
 // called with, for a download-recipe tool/runtime with no environment to thread through.
 func WriteShim(path, target string) error {

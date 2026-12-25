@@ -428,3 +428,37 @@ func TestResolve_LintIgnore(t *testing.T) {
 		})
 	}
 }
+
+func TestResolve_LinterToolsFromMainToolAndPackage(t *testing.T) {
+	file := filepath.Join(t.TempDir(), ".rtunk", "rtunk.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Join(filepath.Dir(file), "p", "linters", "x"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(file), "p", "linters", "x", "plugin.yaml"), []byte(`runtimes:
+  definitions: [{type: node}, {type: java}]
+tools:
+  definitions:
+    - {name: regal, runtime: node, package: regal}
+    - {name: oxlint, runtime: node, package: oxlint}
+    - {name: oxfmt, runtime: node, package: oxfmt}
+lint:
+  definitions:
+    - {name: regal, main_tool: regal}
+    - {name: oxlint, main_tool: oxlint, tools: [oxfmt]}
+    - {name: remark-lint, runtime: node, package: remark-cli, extra_packages: [preset], known_good_version: 12.0.1}
+    - {name: ktlint, runtime: java}
+`), 0o600))
+	require.NoError(t, os.WriteFile(file, []byte(`plugins: {sources: [{id: p, local: .rtunk/p}]}
+lint: {enabled: [regal, oxlint, remark-lint, ktlint]}
+`), 0o600))
+
+	cfg, err := config.Resolve(file, t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, cfg.Validate())
+	assert.Equal(t, []string{"regal"}, cfg.Lint.Definitions["regal"].Tools)
+	assert.Equal(t, []string{"oxlint", "oxfmt"}, cfg.Lint.Definitions["oxlint"].Tools)
+	assert.Equal(t, []string{"remark-lint"}, cfg.Lint.Definitions["remark-lint"].Tools)
+	assert.Equal(t, config.Tool{
+		Name: "remark-lint", Runtime: "node", Package: "remark-cli", ExtraPackages: []string{"preset"}, KnownGoodVersion: "12.0.1",
+	}, cfg.Tools["remark-lint"])
+	assert.Empty(t, cfg.Lint.Definitions["ktlint"].Tools)
+	assert.Contains(t, cfg.Runtimes.Definitions, "java")
+}

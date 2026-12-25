@@ -400,15 +400,24 @@ func parseSourceDir(dir string) (defs sourceDefs, dupErrs []error, err error) {
 	return defs, dupErrs, nil
 }
 
-// addLinterTools gives every linter that downloads its binary itself the tool the engine
-// installs and puts on PATH.
+// addLinterTools makes Tools list everything the engine must install and put on PATH for a
+// linter: its main_tool, and the tool it declares inline (download, or runtime and package).
 func addLinterTools(defs sourceDefs) {
 	for name, l := range defs.Lint {
-		if l.Download == "" || len(l.Tools) > 0 {
+		if _, ok := defs.Tools[l.MainTool]; ok && !slices.Contains(l.Tools, l.MainTool) {
+			l.Tools = append([]string{l.MainTool}, l.Tools...)
+			defs.Lint[name] = l
+		}
+		packaged := l.Runtime != "" && l.Package != ""
+		if (l.Download == "" && !packaged) || len(l.Tools) > 0 {
 			continue
 		}
 		if _, ok := defs.Tools[name]; !ok {
-			defs.Tools[name] = Tool{Name: name, Download: l.Download, Shims: []string{name}, KnownGoodVersion: l.KnownGoodVersion}
+			t := Tool{Name: name, Download: l.Download, Shims: []string{name}, KnownGoodVersion: l.KnownGoodVersion}
+			if l.Download == "" {
+				t.Runtime, t.Package, t.ExtraPackages, t.Shims = l.Runtime, l.Package, l.ExtraPackages, nil
+			}
+			defs.Tools[name] = t
 		}
 		l.Tools = []string{name}
 		defs.Lint[name] = l
