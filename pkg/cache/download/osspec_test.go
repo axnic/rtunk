@@ -37,6 +37,27 @@ func TestMatchEntry(t *testing.T) {
 	assert.False(t, ok, "macos entry only declares x86_64")
 }
 
+// A recipe may leave out cpu: (go's macos entry), or os: and cpu: both (ktlint): no limit, not "never".
+func TestMatchEntry_AbsentSelectorMatchesAny(t *testing.T) {
+	entries := []config.DownloadEntry{
+		{OS: config.OSSpec{"macos": "darwin"}, CPU: config.OSSpec{"arm_64": "arm64"}, URL: "mac-arm"},
+		{OS: config.OSSpec{"macos": "darwin"}, URL: "mac-any"},
+	}
+	for goarch, want := range map[string]string{"arm64": "mac-arm", "amd64": "mac-any"} {
+		entry, osVal, _, ok := download.MatchEntry(entries, "darwin", goarch, "")
+		require.True(t, ok, goarch)
+		assert.Equal(t, want, entry.URL)
+		assert.Equal(t, "darwin", osVal)
+	}
+	_, _, _, ok := download.MatchEntry(entries, "linux", "arm64", "")
+	assert.False(t, ok, "an absent cpu must not lift the os limit")
+
+	_, osVal, cpuVal, ok := download.MatchEntry([]config.DownloadEntry{{URL: "any"}}, "linux", "arm64", "")
+	require.True(t, ok)
+	assert.Equal(t, "linux", osVal)
+	assert.Equal(t, "arm_64", cpuVal)
+}
+
 // TestMatchEntry_VersionRange pins down a real production bug: python-build-standalone's plugin
 // recipe lists multiple entries for the same OS/CPU, each gated to a version range via
 // DownloadEntry.Version (e.g. "<=3.10.17" pointing at an older dated release, "<=3.14.4" at a
