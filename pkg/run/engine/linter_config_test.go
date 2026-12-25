@@ -103,3 +103,22 @@ func TestRun_LinterRuntimeIsOnPath(t *testing.T) {
 	}
 	assert.Equal(t, []string{"a.txt"}, got)
 }
+
+func TestRun_LinterEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "a.txt"), "x\n")
+	t.Setenv("MY_TOKEN", "hunter2")
+	t.Setenv("UNSET_TOKEN", "")
+
+	got := runLinter(t, dir, config.Linter{
+		Name: "g", Files: []string{"ALL"}, SourceRoot: "/plugins",
+		Environment: []config.EnvironmentEntry{
+			{Name: "FOO", Value: "bar"},
+			{Name: "TOKEN", Value: "${env.MY_TOKEN}", Optional: true},
+			{Name: "UNSET", Value: "${env.UNSET_TOKEN}", Optional: true},
+			{Name: "PATH", List: []string{"${plugin}/bin", "", "relative"}},
+		},
+		Commands: []config.Command{echoCommand("lint", `"x:1:$FOO $TOKEN [$UNSET] $PATH"`)},
+	})
+	assert.Equal(t, []string{"bar hunter2 [] /plugins/bin:" + os.Getenv("PATH")}, got)
+}

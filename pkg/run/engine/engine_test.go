@@ -948,7 +948,7 @@ func TestRunOneInvocation_EmptyPathEnvHasNoCwdComponent(t *testing.T) {
 	repoRoot := t.TempDir()
 	cmd := config.Command{Name: "check", Run: "echo \"$PATH\"", Output: "pass_fail"}
 
-	out, stderr, exitCode, err := runOneInvocation(context.Background(), cmd, repoRoot, "", nil, "", "", nil, runlog.Event{}, "")
+	out, stderr, exitCode, err := runOneInvocation(context.Background(), cmd, repoRoot, "", nil, nil, "", "", nil, runlog.Event{}, "")
 	require.NoError(t, err)
 	assert.Equal(t, 0, exitCode)
 	assert.Empty(t, stderr)
@@ -966,7 +966,7 @@ func TestRunOneInvocation_MarkdownlintReadsStderr(t *testing.T) {
 
 	cmd := config.Command{Name: "lint", Run: "echo '[]' >&2", Output: "markdownlint"}
 
-	out, _, _, err := runOneInvocation(context.Background(), cmd, t.TempDir(), "", nil, "", "", nil, runlog.Event{}, "")
+	out, _, _, err := runOneInvocation(context.Background(), cmd, t.TempDir(), "", nil, nil, "", "", nil, runlog.Event{}, "")
 	require.NoError(t, err)
 	assert.Equal(t, "[]\n", out, "markdownlint --json reports on stderr")
 }
