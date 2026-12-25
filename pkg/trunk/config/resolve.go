@@ -180,6 +180,7 @@ func resolveMerged(file, cacheDir string) (cfg Config, err error) {
 		return cfg, &ParseError{Path: file, Err: err}
 	}
 	addLinterTools(cfg.Lint.Definitions, cfg.Tools) // last: the tool is made from the overridden keys
+	pinMainTools(&cfg)
 	if err := applyOptions(&cfg, tf.options); err != nil {
 		return cfg, &ParseError{Path: file, Err: err}
 	}
@@ -554,6 +555,19 @@ func addLinterTools(linters map[string]Linter, tools map[string]Tool) {
 		}
 		l.Tools = []string{name}
 		linters[name] = l
+	}
+}
+
+// pinMainTools applies the version a linter is enabled at to its main_tool when that has another
+// name (dotnet-format runs dotnet): versions are otherwise looked up under the tool's own id.
+func pinMainTools(cfg *Config) {
+	for _, e := range cfg.Lint.Enabled {
+		id, version, pinned := strings.Cut(e, "@")
+		main := cfg.Lint.Definitions[id].MainTool
+		if t, ok := cfg.Tools[main]; ok && pinned && main != id {
+			t.KnownGoodVersion = version
+			cfg.Tools[main] = t
+		}
 	}
 }
 

@@ -293,6 +293,19 @@ func TestResolve_ProjectOverridesAPluginLintersInlineTool(t *testing.T) {
 	assert.Equal(t, config.Tool{Name: "rl", Runtime: "node", Package: "rl-fork", KnownGoodVersion: "1.0.0"}, cfg.Tools["rl"])
 }
 
+func TestResolve_PinAppliesToAMainToolOfAnotherName(t *testing.T) {
+	plugin := `tools:
+  definitions: [{name: dotnet, known_good_version: 7.0.400}]
+lint:
+  definitions: [{name: dotnet-format, main_tool: dotnet}]
+`
+	for enabled, want := range map[string]string{"dotnet-format@8.0.100": "8.0.100", "dotnet-format": "7.0.400"} {
+		cfg, err := config.Resolve(writePlugin(t, plugin, "lint: {enabled: ["+enabled+"]}\n"), t.TempDir())
+		require.NoError(t, err)
+		assert.Equal(t, want, cfg.Tools["dotnet"].KnownGoodVersion, enabled)
+	}
+}
+
 func TestSourceNotFoundError_Hint(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".rtunk", "local-plugin"), 0o750))
