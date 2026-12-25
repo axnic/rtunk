@@ -307,6 +307,7 @@ func fetchToolRef(cfg config.Config, root, repoRoot string, ref Ref, events chan
 	shims := []string(tool.Shims)
 	if len(shims) == 0 {
 		if shims = installedExecutables(installDir); len(shims) == 0 {
+			_ = os.RemoveAll(installDir) // else the next run takes it for installed
 			events <- Event{Ref: ref, Phase: Failed, Err: fmt.Errorf("download: tool %q: package %q installed no executable", ref.ID, tool.Package)}
 			return
 		}
@@ -390,6 +391,9 @@ func installed(root, category, id, version string, shims []string) bool {
 	installDir := InstallDir(root, category, id, version)
 	if info, err := os.Stat(installDir); err != nil || !info.IsDir() {
 		return false
+	}
+	if len(shims) == 0 && category == "tools" {
+		shims = installedExecutables(installDir) // the list fetchToolRef exposed
 	}
 	found := 0
 	for _, name := range shims {

@@ -970,3 +970,47 @@ func TestDownload_RangePinFetchesItsLowerBound(t *testing.T) {
 	}
 	assert.Equal(t, "/1.2.0.tar.gz", requested)
 }
+
+// A tool that lists no shims has nothing to compare an install with: one that exposed no
+// executable, or died before its shims were written, must not pass for installed on the next run.
+func TestDownload_NoShims_IncompleteInstallIsRedone(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "eslint") // what the stub npm installs, once it exists
+	archive := tarGzBytes(t, "node-18.0.0", "bin/npm", `#!/bin/sh
+mkdir -p "$3/node_modules/.bin"
+[ ! -f '`+bin+`' ] || cp -p '`+bin+`' "$3/node_modules/.bin/eslint"
+`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(archive)
+	}))
+	defer srv.Close()
+
+	cfg := nodeToolConfig(srv.URL + "/node.tar.gz")
+	tool := cfg.Tools["eslint"]
+	tool.Shims = nil
+	cfg.Tools["eslint"] = tool
+	cacheDir := t.TempDir()
+	last := func() (ev download.Event) {
+		events, err := download.Download(cfg, cacheDir, "/repo", download.Ref{Category: "tools", ID: "eslint"})
+		require.NoError(t, err)
+		for ev = range events { //nolint:revive // only the last event matters
+		}
+		return ev
+	}
+
+	for range 2 {
+		ev := last()
+		assert.Equal(t, download.Failed, ev.Phase)
+		require.ErrorContains(t, ev.Err, "installed no executable")
+	}
+
+	require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755))
+	assert.Equal(t, download.Done, last().Phase)
+	assert.Equal(t, download.Cached, last().Phase)
+
+	root, err := download.Root(cacheDir)
+	require.NoError(t, err)
+	shim := download.ShimPath(root, "tools", "eslint", "8.10.0", "eslint")
+	require.NoError(t, os.Remove(shim))
+	assert.Equal(t, download.Done, last().Phase)
+	assert.FileExists(t, shim)
+}
