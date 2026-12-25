@@ -220,10 +220,10 @@ rtunk check --from origin/main --format sarif > rtunk.sarif
 
 Exit codes:
 
-| Code | Meaning                                                                         |
-| ---- | ------------------------------------------------------------------------------- |
-| `0`  | No findings, or no files to check                                               |
-| `1`  | Findings, a linter that failed to run, an invalid config, or a nonexistent path |
+| Code | Meaning                                                                                           |
+| ---- | ------------------------------------------------------------------------------------------------- |
+| `0`  | No findings, or no files to check                                                                 |
+| `1`  | Findings, a linter that failed or that rtunk cannot run, an invalid config, or a nonexistent path |
 
 There is no separate code for "findings" versus "error". The code does not depend on `--format`.
 When a linter fails to run, the report has a `FAILURES` section and the run log id; read it with

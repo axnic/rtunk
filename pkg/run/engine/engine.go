@@ -37,7 +37,7 @@ type Env struct {
 	// real files -- Event.ChangedFiles still reports what WOULD change, but nothing on disk is
 	// ever modified. Independent of Command.SandboxType (which real catalog data never sets on an
 	// InPlace command anyway, since a sandboxed write would otherwise be silently lost -- see the
-	// InPlace+SandboxType skip in buildJobs).
+	// InPlace+SandboxType refusal in buildJobs).
 	DryRun bool
 	// Log, when non-nil, records every command this run launches (see pkg/run/runlog). A nil
 	// Log records nothing. The caller owns it: Run neither opens nor ends it, so one Log can span
@@ -52,8 +52,8 @@ type Phase int
 const (
 	Running Phase = iota // File is set; a progress update, not a terminal outcome
 	Done                 // Findings is set (possibly empty -- the command ran clean)
-	Skipped              // an unsupported feature; Note says which -- never an error
-	Failed               // the command itself errored; Err is set
+	Skipped              // a command its own plugin source disables; Note says so -- never an error
+	Failed               // the command errored, or rtunk cannot run it at all; Err is set
 	// The phases below are non-terminal progress for the live view; every consumer that only
 	// cares about outcomes ignores them.
 	Planned         // once per linter, after buildJobs, when it queued at least one job (Total, Batch, Files)
@@ -90,7 +90,7 @@ type Event struct {
 var templateVarRE = regexp.MustCompile(`\$\{[^}]*\}`)
 
 // supportedOutputFormats is every Command.Output value this package knows how to parse -- anything
-// else is Skipped. "taplo" gets its own top-level dispatch (its real Command.Output value, not a
+// else is Failed. "taplo" gets its own top-level dispatch (its real Command.Output value, not a
 // "regex" special case). "regex" is always dispatched through output.ParseFromRegex, using the
 // command's own ParseRegex field.
 var supportedOutputFormats = map[string]bool{
@@ -349,9 +349,9 @@ func Run(ctx context.Context, env Env, paths []string, include func(config.Comma
 }
 
 // buildJobs resolves name's matched files and queues one job per runnable command invocation
-// (include selects which commands are runnable), emitting a Skipped event immediately for every
+// (include selects which commands are runnable), emitting a Failed event immediately for every
 // command an unsupported feature rules out (var, output format, an unresolvable Parser.Runtime,
-// SandboxType/RunFrom attempt real resolution instead of a blanket skip too, per v0.3.2) and a
+// SandboxType, RunFrom, Target) -- the linter's other commands still run -- and a
 // Failed event (returning no jobs) if matching files or resolving tools errors outright. Shim
 // resolution -- which may download a tool, or (separately) a Command.Parser's own runtime -- runs
 // at most once per linter (per distinct Parser.Runtime, for the parser case), lazily, on the first
@@ -371,6 +371,10 @@ func buildJobs(ctx context.Context, cfg config.Config, root, cacheDir, repoRoot,
 	pathEnvResolved := false
 	versions := toolVersions(cfg, linter.Tools)
 	emit := func(ev Event) { events <- ev }
+	// Failed, not Skipped: a check that never ran must not pass for a clean one.
+	cannotRun := func(format string, args ...any) {
+		emit(Event{Linter: name, Phase: Failed, Note: "not run", Err: fmt.Errorf("rtunk cannot run this linter: "+format, args...), Files: relFiles})
+	}
 	parserPathEnvByRuntime := map[string]string{}
 	hasCommandFiles := slices.ContainsFunc(linter.Commands, func(c config.Command) bool { return len(c.Files) > 0 })
 
@@ -392,29 +396,29 @@ func buildJobs(ctx context.Context, cfg config.Config, root, cacheDir, repoRoot,
 			continue
 		}
 		if v, ok := findUnsupportedVar(cmd.Run); ok {
-			events <- Event{Linter: name, Phase: Skipped, Note: fmt.Sprintf("unsupported template var %q", v), Files: relFiles}
+			cannotRun("unsupported template var %q", v)
 			continue
 		}
 		if !supportedOutputFormats[cmd.Output] {
-			events <- Event{Linter: name, Phase: Skipped, Note: fmt.Sprintf("unsupported output format %q", cmd.Output), Files: relFiles}
+			cannotRun("unsupported output format %q", cmd.Output)
 			continue
 		}
 		if cmd.Formatter && !cmd.InPlace && (cmd.Output == "rewrite" || cmd.Output == "shfmt") && cmd.SandboxType != "" {
-			events <- Event{Linter: name, Phase: Skipped, Note: "stdin/stdout formatter combined with sandbox_type is not supported (the declared sandbox would be silently ignored)", Files: relFiles}
+			cannotRun("stdin/stdout formatter combined with sandbox_type is not supported (the declared sandbox would be silently ignored)")
 			continue
 		}
 
 		var parserPathEnv string
 		if cmd.Parser != nil {
 			if v, ok := findUnsupportedParserVar(cmd.Parser.Run); ok {
-				events <- Event{Linter: name, Phase: Skipped, Note: fmt.Sprintf("unsupported template var %q in parser", v), Files: relFiles}
+				cannotRun("unsupported template var %q in parser", v)
 				continue
 			}
 			dir, cached := parserPathEnvByRuntime[cmd.Parser.Runtime]
 			if !cached {
 				resolved, err := resolveRuntimeShimDir(cfg, root, cacheDir, repoRoot, cmd.Parser.Runtime, failed, emit)
 				if err != nil {
-					events <- Event{Linter: name, Phase: Skipped, Note: fmt.Sprintf("parser runtime %q unavailable: %v", cmd.Parser.Runtime, err), Files: relFiles}
+					cannotRun("parser runtime %q unavailable: %v", cmd.Parser.Runtime, err)
 					continue
 				}
 				dir = resolved
@@ -424,11 +428,11 @@ func buildJobs(ctx context.Context, cfg config.Config, root, cacheDir, repoRoot,
 		}
 
 		if cmd.InPlace && cmd.SandboxType != "" {
-			events <- Event{Linter: name, Phase: Skipped, Note: "in_place command combined with sandbox_type is unsupported (writes would be lost)", Files: relFiles}
+			cannotRun("in_place command combined with sandbox_type is unsupported (writes would be lost)")
 			continue
 		}
 		if cmd.SandboxType != "" && cmd.SandboxType != "copy_targets" && cmd.SandboxType != "expanded" {
-			events <- Event{Linter: name, Phase: Skipped, Note: fmt.Sprintf("unsupported sandbox_type %q", cmd.SandboxType), Files: relFiles}
+			cannotRun("unsupported sandbox_type %q", cmd.SandboxType)
 			continue
 		}
 
@@ -446,12 +450,12 @@ func buildJobs(ctx context.Context, cfg config.Config, root, cacheDir, repoRoot,
 
 		groups, ok := groupByRunFrom(effectiveRunFrom, files, repoRoot, linter.DirectConfigs)
 		if !ok {
-			events <- Event{Linter: name, Phase: Skipped, Note: fmt.Sprintf("unsupported run_from %q", cmd.RunFrom), Files: relFiles}
+			cannotRun("unsupported run_from %q", cmd.RunFrom)
 			continue
 		}
 
 		if cmd.Target != "" && cmd.Target != "${file}" && cmd.Target != "${parent}" {
-			events <- Event{Linter: name, Phase: Skipped, Note: fmt.Sprintf("unsupported target %q", cmd.Target), Files: relFiles}
+			cannotRun("unsupported target %q", cmd.Target)
 			continue
 		}
 

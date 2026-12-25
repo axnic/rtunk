@@ -12,10 +12,10 @@ import (
 	"github.com/axnic/rtunk/pkg/trunk/output"
 )
 
-// TestCheckRunCmd_SkipsUnsupportedFormats: an unsupported Output format and a formatter-only
-// command must both be handled without ever attempting a network fetch or a real tool
+// TestCheckRunCmd_UnsupportedFormatFails: a linter rtunk cannot run fails the check instead of
+// passing for a clean one, while a formatter-only linter is no business of check -- both without ever attempting a network fetch or a real tool
 // invocation -- neither linter here references any Tools, so there is nothing to download.
-func TestCheckRunCmd_SkipsUnsupportedFormats(t *testing.T) {
+func TestCheckRunCmd_UnsupportedFormatFails(t *testing.T) {
 	cfgPath, repoRoot := writeLinterFixture(t, []string{"unsupported-fmt", "formatter-only"}, `    - name: unsupported-fmt
       description: Uses a made-up Output value this project will never implement
       files: [ALL]
@@ -37,11 +37,10 @@ func TestCheckRunCmd_SkipsUnsupportedFormats(t *testing.T) {
 
 	cacheDir := t.TempDir()
 	stdout, stderr, err := run2(t, "--config", cfgPath, "--cache-dir", cacheDir, "check", filepath.Dir(filepath.Dir(cfgPath)))
-	require.NoError(t, err, "stderr: %s", stderr)
-	assert.Contains(t, stdout, "Skipped  1 linter: unsupported-fmt [unsupported output format \"xml\"]\n")
-	assert.Contains(t, stdout, "✔ no issues\n")
-	assert.Contains(t, stderr, "unsupported-fmt")
-	assert.Contains(t, stderr, "skipped")
+	require.EqualError(t, err, "check: a linter failed to run")
+	assert.Contains(t, stdout, "✖ unsupported-fmt  failed to run")
+	assert.Contains(t, stdout, "rtunk cannot run this linter: unsupported output format \"xml\"\n")
+	assert.Contains(t, stdout, "✖ no issues · 1 failure\n")
 	assert.NotContains(t, stderr, "formatter-only", "formatter-only produces no event at all")
 }
 
@@ -154,12 +153,9 @@ func TestCheckRunCmd_FailedLinterKeepsOtherFindings(t *testing.T) {
 	assert.Contains(t, stderr, "failed   engine: beta: check exited 1: ")
 }
 
-// TestCheckRunCmd_DedupesSkippedByLinter covers item 8: a linter with several unsupported
-// commands used to emit one Skipped event per command, and checkRunCmd listed every one --
-// reporting "N linter(s) skipped" where N counted commands, not distinct linters. "multiskip"
-// here has 3 commands, each unsupported for a different reason; the report must still say
-// "1 linter(s) skipped", naming multiskip once (with its first command's Skipped note).
-func TestCheckRunCmd_DedupesSkippedByLinter(t *testing.T) {
+// TestCheckRunCmd_DedupesUnsupportedByLinter: "multiskip" has 3 commands, each unsupported for a
+// different reason; the report counts one failed linter, with its first command's reason.
+func TestCheckRunCmd_DedupesUnsupportedByLinter(t *testing.T) {
 	cfgPath, repoRoot := writeLinterFixture(t, []string{"multiskip"}, `    - name: multiskip
       description: Multi skip linter
       files: [ALL]
@@ -182,9 +178,10 @@ func TestCheckRunCmd_DedupesSkippedByLinter(t *testing.T) {
 
 	cacheDir := t.TempDir()
 	stdout, stderr, err := run2(t, "--config", cfgPath, "--cache-dir", cacheDir, "check", filepath.Join(repoRoot, "work"))
-	require.NoError(t, err, "stderr: %s", stderr)
+	require.Error(t, err, "stderr: %s", stderr)
 
-	assert.Contains(t, stdout, "Skipped  1 linter: multiskip [unsupported template var \"${workspace}\"]\n")
+	assert.Contains(t, stdout, "unsupported template var \"${workspace}\"\n")
+	assert.Contains(t, stdout, "· 1 failure\n")
 }
 
 // TestCheckRunCmd_DoesNotRunInPlaceCommands proves the read-only contract: check must never
