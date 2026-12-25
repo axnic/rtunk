@@ -135,7 +135,7 @@ func TestListings_OddFileNames(t *testing.T) {
 	}
 	names := []string{"q\"q.txt", "new\nline.txt", "tab\tx.txt", `back\slash.txt`, "é.txt", " space.txt "}
 	dir := newRepo(t)
-	want := make([]string, len(names))
+	want := make([]string, len(names), len(names)+2)
 	for i, n := range names {
 		write(t, dir, n, "x")
 		want[i] = filepath.Join(dir, n)
